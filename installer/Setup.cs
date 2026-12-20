@@ -98,6 +98,51 @@ class Setup : Form
     static long Sz(string p) { try { return File.Exists(p) ? new FileInfo(p).Length : -1; } catch { return -1; } }
     static string Mb(long b) { return b < 0 ? "missing" : b.ToString("N0") + " bytes (" + (b / 1048576.0).ToString("0.0") + " MB)"; }
 
+    class GameProbe { public long cd, cs, od, os, md = -1, ms = -1; public bool broken, stale, mod; }
+
+    // Looks at the game folder: current files, .original files and the marker written by our last install.
+    static GameProbe Probe(string game)
+    {
+        GameProbe g = new GameProbe(); string data = Path.Combine(game, "data.rpf"), story = Path.Combine(game, "pack", "story000", "story000.rpf");
+        g.cd = Sz(data); g.cs = Sz(story); long d0 = Sz(data + ".original"), s0 = Sz(story + ".original");
+        try { string mk = data + ".kurdish"; if (File.Exists(mk)) { string[] a = File.ReadAllText(mk).Trim().Split(' '); g.md = long.Parse(a[0]); g.ms = long.Parse(a[1]); } } catch { }
+        g.broken = (d0 >= 0) != (s0 >= 0);
+        g.stale = g.md >= 0 && (g.cd != g.md || g.cs != g.ms);   // the game was updated or replaced after our install
+        g.mod = d0 >= 0 || s0 >= 0;
+        g.od = (!g.stale && d0 >= 0) ? d0 : g.cd; g.os = (!g.stale && s0 >= 0) ? s0 : g.cs;
+        return g;
+    }
+
+    // A launcher folder (VODKA root, Ignition root) becomes its plugin folder.
+    static string NormPlug(string d)
+    {
+        try
+        {
+            if (d == null || !Directory.Exists(d)) return d;
+            if (File.Exists(Path.Combine(d, "vodka.exe")) || File.Exists(Path.Combine(d, "vodka-launcher.exe"))) { string m = Path.Combine(d, "mods"); Directory.CreateDirectory(m); return m; }
+            if (File.Exists(Path.Combine(d, "Ignition.exe"))) { string m = Path.Combine(d, "bin", "plugins"); if (Directory.Exists(m)) return m; }
+        }
+        catch { }
+        return d;
+    }
+
+    static string FindVodka()
+    {
+        string local = Environment.GetEnvironmentVariable("LOCALAPPDATA"), v = Path.Combine(local, "VODKA");
+        if (File.Exists(Path.Combine(v, "vodka.exe"))) return v;
+        try
+        {
+            string cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "app.skuza.vodka", "launcher-config.json");
+            if (File.Exists(cfg)) { Match m = Regex.Match(File.ReadAllText(cfg), "\"larpExe\"\\s*:\\s*\"([^\"]+)\""); if (m.Success) { string e = m.Groups[1].Value.Replace("\\\\", "\\"); if (File.Exists(e)) return Path.GetDirectoryName(e); } }
+        }
+        catch { }
+        DateTime stop = DateTime.Now.AddSeconds(25); string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        List<string> roots = new List<string>(); roots.Add(Path.Combine(home, "Downloads")); roots.Add(Path.Combine(home, "Desktop")); roots.Add(Path.Combine(home, "Documents"));
+        foreach (DriveInfo di in DriveInfo.GetDrives()) if (di.DriveType == DriveType.Fixed && di.IsReady) { roots.Add(Path.Combine(di.Name, "Games")); roots.Add(di.Name); }
+        foreach (string r in roots) { if (!Directory.Exists(r)) continue; string f = FindDir(r, r.Length <= 3 ? 3 : 4, delegate (string d) { return File.Exists(Path.Combine(d, "vodka.exe")); }, stop); if (f != null) return f; }
+        return null;
+    }
+
     string Diagnose()
     {
         StringBuilder sb = new StringBuilder();
@@ -114,6 +159,10 @@ class Setup : Form
             long od = d0 >= 0 ? d0 : d, os = s0 >= 0 ? s0 : s2;
             sb.AppendLine("Original data.rpf is " + (od == KnownData ? "OK (Xbox 1.0.2.1)" : "DIFFERENT from Xbox 1.0.2.1 (expected " + KnownData + ")"));
             sb.AppendLine("Original story000.rpf is " + (os == KnownStory ? "OK (Xbox 1.0.2.1)" : "DIFFERENT from Xbox 1.0.2.1 (expected " + KnownStory + ")"));
+            try { string mf = Path.Combine(g, "appxmanifest.xml"); if (File.Exists(mf)) { Match mm = Regex.Match(File.ReadAllText(mf), "Version=\"([0-9.]+)\""); sb.AppendLine("appx version: " + (mm.Success ? mm.Groups[1].Value : "?")); } else sb.AppendLine("appxmanifest.xml: missing"); } catch { }
+            try { string ex = Path.Combine(g, "game_scarlett_master.exe"); if (File.Exists(ex)) { sb.AppendLine("game exe: " + Mb(Sz(ex))); sb.AppendLine("game exe SHA-256: " + Sha256(ex)); } else sb.AppendLine("game_scarlett_master.exe: missing"); } catch { }
+            GameProbe gp = Probe(g);
+            if (gp.stale) sb.AppendLine("NOTE: the game files changed after our install (the game was updated or replaced). The old .original files are stale and will be dropped on the next Install/Remove.");
             bool mod = d0 >= 0 || s0 >= 0;
             sb.AppendLine("Kurdish text installed: " + (mod ? "yes" : "no"));
             if (mod && (d < 100000000L || s2 < 10000000000L)) sb.AppendLine("PROBLEM: the built archive looks truncated. Press Remove, then Install again with 22 GB free.");
@@ -122,6 +171,7 @@ class Setup : Form
         }
         if (p.Length > 0)
         {
+            if (!p.EndsWith("mods", StringComparison.OrdinalIgnoreCase) && !p.EndsWith("plugins", StringComparison.OrdinalIgnoreCase)) sb.AppendLine("PROBLEM: the plugins folder looks wrong. It must be VODKA\\mods or Ignition\\bin\\plugins.");
             string sg = Path.Combine(p, "000-rpf-sigoff.asi");
             sb.AppendLine("000-rpf-sigoff.asi: " + (File.Exists(sg) ? "present" : "MISSING (the game will stop with 0x80000003)"));
             bool vodka = p.EndsWith("mods", StringComparison.OrdinalIgnoreCase);
@@ -193,7 +243,7 @@ class Setup : Form
     }
 
     [STAThread]
-    static void Main(string[] args) { LoadVersion(); if (args.Length == 2 && args[0] == "--fetch-test") { try { FetchPayload(args[1]); Environment.Exit(0); } catch (Exception e) { File.WriteAllText(args[1] + ".err", e.Message); Environment.Exit(2); } } Application.EnableVisualStyles(); Application.Run(new Setup()); }
+    static void Main(string[] args) { LoadVersion(); if (args.Length == 3 && args[0] == "--probe") { GameProbe q = Probe(args[1]); File.WriteAllText(args[2], q.cd + " " + q.cs + " od=" + q.od + " os=" + q.os + " md=" + q.md + " ms=" + q.ms + " broken=" + q.broken + " stale=" + q.stale + " mod=" + q.mod + " plug=" + NormPlug(args[1])); Environment.Exit(0); } if (args.Length == 2 && args[0] == "--fetch-test") { try { FetchPayload(args[1]); Environment.Exit(0); } catch (Exception e) { File.WriteAllText(args[1] + ".err", e.Message); Environment.Exit(2); } } Application.EnableVisualStyles(); Application.Run(new Setup()); }
 
     static System.Drawing.Drawing2D.GraphicsPath RR(Rectangle r, int d)
     {
@@ -355,12 +405,13 @@ class Setup : Form
                 if (game != null) break;
             }
         }
-        string plug = null, local = Environment.GetEnvironmentVariable("LOCALAPPDATA");
-        string vodka = Path.Combine(local, "VODKA");
-        if (File.Exists(Path.Combine(vodka, "vodka.exe"))) plug = Path.Combine(vodka, "mods");
+        string plug = null;
+        Chip("گەڕان بەدوای VODKA...", GOLD);
+        string vd = FindVodka();
+        if (vd != null) plug = NormPlug(vd);
         else
         {
-            Chip("گەڕان بەدوای VODKA...", GOLD);
+            Chip("گەڕان بەدوای Ignition...", GOLD);
             string ign = null; DateTime stop2 = DateTime.Now.AddSeconds(25);
             foreach (DriveInfo di in DriveInfo.GetDrives())
                 if (di.DriveType == DriveType.Fixed && di.IsReady)
@@ -368,7 +419,7 @@ class Setup : Form
                     ign = FindDir(di.Name, 3, delegate (string d) { return File.Exists(Path.Combine(d, "Ignition.exe")); }, stop2);
                     if (ign != null) break;
                 }
-            if (ign != null) plug = Path.Combine(ign, "bin", "plugins");
+            if (ign != null) plug = NormPlug(ign);
         }
         BeginInvoke(new Action(delegate
         {
@@ -427,11 +478,11 @@ class Setup : Form
 
     string AskPlugins()
     {
-        if (plugPath.Length > 0 && Directory.Exists(plugPath)) return plugPath;
+        if (plugPath.Length > 0 && Directory.Exists(plugPath)) { plugPath = NormPlug(plugPath); return plugPath; }
         using (FolderBrowserDialog d = new FolderBrowserDialog())
         {
-            d.Description = "VODKA یان Ignition نەدۆزرایەوە. فۆڵدەری پلاگینەکان هەڵبژێرە (VODKA\\mods یان Ignition\\bin\\plugins).";
-            if (d.ShowDialog() == DialogResult.OK) { plugPath = d.SelectedPath; return plugPath; }
+            d.Description = "VODKA یان Ignition نەدۆزرایەوە. فۆڵدەری VODKA (ئەو فۆڵدەرەی vodka.exe ی تێدایە) یان Ignition هەڵبژێرە.";
+            if (d.ShowDialog() == DialogResult.OK) { plugPath = NormPlug(d.SelectedPath); return plugPath; }
         }
         return null;
     }
@@ -443,10 +494,10 @@ class Setup : Form
         string plug = AskPlugins(); if (plug == null) return;
         if (install && cbText.Checked)
         {
-            string dd = Path.Combine(gamePath, "data.rpf"), ss = Path.Combine(gamePath, "pack", "story000", "story000.rpf");
-            long od = Sz(dd + ".original") >= 0 ? Sz(dd + ".original") : Sz(dd), os = Sz(ss + ".original") >= 0 ? Sz(ss + ".original") : Sz(ss);
-            if (od != KnownData || os != KnownStory)
-                if (!Ask(this, "ئاگاداری", "فایلەکانی یاریەکەی تۆ لەگەڵ وەشانی Xbox 1.0.2.1 ی ئێمە جیاوازن (یان خراپن).\r\ndata.rpf: " + od.ToString("N0") + "  |  story000.rpf: " + os.ToString("N0") + "\r\nڕەنگە یاری دوای دامەزراندن نەکرێتەوە. بەردەوام دەبیت؟", "بەردەوام بە", "پاشگەز بوومەوە")) return;
+            GameProbe gp = Probe(gamePath);
+            if (gp.broken) { Info("یاریەکەت لە دۆخێکی تێکچوودایە: تەنها یەکێک لە فایلە ڕەسەنەکان (`.original`) ماوە.\r\nبەبێ ئەوەی هیچ شتێک بگۆڕدرێت، پێویستە فایلی data.rpf و story000.rpf لە سەرچاوەی ڕەسەنی یاریەکەت دووبارە کۆپی بکەیتەوە، دواتر دووبارە هەوڵ بدەرەوە."); return; }
+            if (gp.od != KnownData || gp.os != KnownStory)
+            { Info("ئەم وەرگێڕانە تەنها بۆ یاریی Xbox 1.0.2.1 دروست کراوە و یاریەکەی تۆ وەشانێکی تر یان کۆپییەکی تایبەتە (Recomp و هاوشێوەکانی).\r\ndata.rpf: " + gp.od.ToString("N0") + "  |  story000.rpf: " + gp.os.ToString("N0") + "\r\nبۆ پاراستنی یاریەکەت، هیچ شتێک دانامەزرێت."); return; }
         }
         string game = gamePath; bool menu = cbMenu.Checked, text = cbText.Checked;
         if (!text && !menu) { Info("لانیکەم یەک بەش دیاری بکە."); busy = false; return; }
@@ -509,8 +560,13 @@ class Setup : Form
             {
                 long need = 22L * 1024 * 1024 * 1024;
                 if (new DriveInfo(Path.GetPathRoot(game)).AvailableFreeSpace < need) throw new Exception("شوێنی بەتاڵی 22 GB پێویستە لەسەر دیسکی یاریەکە.");
-                if (File.Exists(data + ".original")) { File.Copy(data + ".original", data, true); File.Delete(data + ".original"); }
-                if (File.Exists(story + ".original")) { File.Copy(story + ".original", story, true); File.Delete(story + ".original"); }
+                GameProbe gp0 = Probe(game);
+                if (gp0.stale) { Log("یاری دوای دامەزراندنەکەی پێشوو نوێ کراوەتەوە: فایلی ڕەسەنی کۆن دەسڕدرێتەوە و فایلە نوێیەکانی یاری بەکار دێن."); try { File.Delete(data + ".original"); File.Delete(story + ".original"); File.Delete(data + ".kurdish"); } catch { } }
+                else
+                {
+                    if (File.Exists(data + ".original")) { File.Copy(data + ".original", data, true); File.Delete(data + ".original"); }
+                    if (File.Exists(story + ".original")) { File.Copy(story + ".original", story, true); File.Delete(story + ".original"); }
+                }
                 Log("دروستکردنی data.rpf و story000.rpf... ئەمە چەند خولەکێک دەخایەنێت.");
                 string outd = Path.Combine(temp, "out");
                 ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(p, "tools", "vicerpf.exe"), "mod pack \"" + game + "\" \"" + Path.Combine(p, "mod") + "\" -o \"" + outd + "\"");
@@ -526,13 +582,24 @@ class Setup : Form
                 if (Sz(nd) < od0 * 9 / 10 || (File.Exists(ns) && Sz(ns) < os0 * 9 / 10)) throw new Exception("فایلی بنیاتنراو ناتەواوە (کورتتر لە ڕەسەنەکە). هیچ شتێک نەگۆڕدرا. شوێنی بەتاڵ و دیسکەکە بپشکنە، پاشان دووبارە هەوڵ بدەرەوە.");
                 File.Move(data, data + ".original"); File.Move(nd, data);
                 if (File.Exists(ns)) { File.Move(story, story + ".original"); File.Move(ns, story); }
+                try { File.WriteAllText(data + ".kurdish", Sz(data) + " " + Sz(story)); } catch { }
                 File.Copy(Path.Combine(p, "plugins", "000-rpf-sigoff.asi"), Path.Combine(plug, "000-rpf-sigoff.asi"), true);
                 Log("وەرگێڕانی کوردی دامەزرا. زمانی یاریەکە بکە بە English.");
             }
             else
             {
-                if (File.Exists(data + ".original")) { File.Copy(data + ".original", data, true); File.Delete(data + ".original"); Log("data.rpf ی ڕەسەن گەڕایەوە."); } else Log("data.rpf.original نەدۆزرایەوە.");
-                if (File.Exists(story + ".original")) { File.Copy(story + ".original", story, true); File.Delete(story + ".original"); Log("story000.rpf ی ڕەسەن گەڕایەوە."); } else Log("story000.rpf.original نەدۆزرایەوە.");
+                GameProbe gr = Probe(game);
+                if (gr.stale)
+                {
+                    Log("یاری دوای دامەزراندنەکەی پێشوو نوێ کراوەتەوە. فایلی ڕەسەنی کۆن دەسڕدرێتەوە و فایلە نوێیەکانی یاری وەک خۆیان دەمێنن.");
+                    try { File.Delete(data + ".original"); File.Delete(story + ".original"); File.Delete(data + ".kurdish"); } catch { }
+                }
+                else
+                {
+                    if (File.Exists(data + ".original")) { File.Copy(data + ".original", data, true); File.Delete(data + ".original"); Log("data.rpf ی ڕەسەن گەڕایەوە."); } else Log("data.rpf.original نەدۆزرایەوە.");
+                    if (File.Exists(story + ".original")) { File.Copy(story + ".original", story, true); File.Delete(story + ".original"); Log("story000.rpf ی ڕەسەن گەڕایەوە."); } else Log("story000.rpf.original نەدۆزرایەوە.");
+                    try { File.Delete(data + ".kurdish"); } catch { }
+                }
                 string sg = Path.Combine(plug, "000-rpf-sigoff.asi"); if (File.Exists(sg)) File.Delete(sg);
             }
         }
