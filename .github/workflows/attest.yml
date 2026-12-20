@@ -2,7 +2,7 @@ name: Attest release files
 
 # When a release is published, GitHub signs a build-provenance statement for each file.
 # Anyone can then check that a downloaded file was published by this repository:
-#   gh attestation verify GTA6-Kurdish-Setup.exe --repo dannielawatt-cmd/gta6-kurdish
+#   gh attestation verify GTA6-Kurdish-Setup.exe --repo dnil3x/gta6-kurdish
 on:
   release:
     types: [published]

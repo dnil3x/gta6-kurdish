@@ -16,7 +16,7 @@ Windows SmartScreen may warn about an unsigned app: check the SHA-256 in `latest
 ## Verify the download
 1. **Source code is public** in `installer/` (the installer) and `translation-tools/` (how the translation text is built). Read it and compare. The Git history shows when each part was written.
 2. **SHA-256:** `latest.json` lists the SHA-256 of every release file. Check yours with `certutil -hashfile GTA6-Kurdish-Setup.exe SHA256` (Windows).
-3. **Provenance:** every release file is attested by GitHub Actions. With the GitHub CLI: `gh attestation verify GTA6-Kurdish-Setup.exe --repo dannielawatt-cmd/gta6-kurdish`. This proves the file was published by this repository. It does not prove the contents are safe: read the source for that.
+3. **Provenance:** every release file is attested by GitHub Actions. With the GitHub CLI: `gh attestation verify GTA6-Kurdish-Setup.exe --repo dnil3x/gta6-kurdish`. This proves the file was published by this repository. It does not prove the contents are safe: read the source for that.
 4. **Third-party files:** Kerosene and vicerpf are included unchanged from their authors (see credits). Compare them with the official downloads.
 
 What is ours: the Kurdish translation, the shaping and wrapping tools, and the installer. The installer builds the archives from the player's own game files; no game files are published.
