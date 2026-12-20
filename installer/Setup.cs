@@ -138,7 +138,7 @@ class Setup : Form
     {
         string r = Diagnose();
         Form f = new Form(); f.Text = "پشکنین"; f.ClientSize = new Size(620, 460); f.StartPosition = FormStartPosition.CenterParent; f.BackColor = BGC; f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false;
-        TextBox t = new TextBox(); t.Multiline = true; t.ReadOnly = true; t.ScrollBars = ScrollBars.Vertical; t.Text = r.Replace("\n", "\r\n"); t.Left = 16; t.Top = 16; t.Width = 588; t.Height = 380; t.Font = new Font("Consolas", 9.5f); t.BackColor = Color.White; t.ForeColor = INK; t.RightToLeft = RightToLeft.No; f.Controls.Add(t);
+        TextBox t = new TextBox(); t.Multiline = true; t.ReadOnly = true; t.ScrollBars = ScrollBars.Vertical; t.Text = r.Replace("\n", "\r\n"); t.Left = 16; t.Top = 16; t.Width = 588; t.Height = 380; t.Font = new Font("Consolas", 9.5f); t.BackColor = Color.White; t.ForeColor = INK; t.RightToLeft = RightToLeft.No; f.Controls.Add(t); f.Shown += delegate { t.Select(0, 0); };
         PopBtn c = new PopBtn(); c.Text = "کۆپی کردنی ڕاپۆرت"; c.Fill = CORAL; c.Left = 16; c.Top = 406; c.Width = 290; c.Height = 42; c.FlatStyle = FlatStyle.Flat; c.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
         c.Click += delegate { try { Clipboard.SetText(r); c.Text = "کۆپی کرا"; } catch { } };
         f.Controls.Add(c);
@@ -173,7 +173,7 @@ class Setup : Form
             {
                 string url = Field(json, "setupUrl"), sha = Field(json, "setupSha256"), notes = Field(json, "notes");
                 bool yes = false;
-                Invoke(new Action(delegate { yes = MessageBox.Show("وەشانی نوێی دامەزرێنەر هەیە (v" + sv + ").\r\n" + notes + "\r\nدایبگرم و نوێ بکەمەوە؟", "نوێکردنەوە", MessageBoxButtons.YesNo) == DialogResult.Yes; }));
+                Invoke(new Action(delegate { yes = Ask(this, "نوێکردنەوە", "وەشانی نوێی دامەزرێنەر هەیە (v" + sv + ").\r\n" + notes + "\r\n\r\nدایبگرم و نوێ بکەمەوە؟", "نوێ بکەرەوە", "دواتر"); }));
                 if (yes) SelfUpdate(wc, url, sha);
             }
         }
@@ -393,7 +393,7 @@ class Setup : Form
                 d.Description = "فۆڵدەری یاریەکە هەڵبژێرە (ئەو فۆڵدەرەی data.rpf ی تێدایە)";
                 if (d.ShowDialog() == DialogResult.OK)
                 {
-                    if (!IsGame(d.SelectedPath)) { MessageBox.Show("ئەم فۆڵدەرە یاریەکە نییە (data.rpf و pack\\story000\\story000.rpf نەدۆزرانەوە)."); return; }
+                    if (!IsGame(d.SelectedPath)) { Info("ئەم فۆڵدەرە یاریەکە نییە (data.rpf و pack\\story000\\story000.rpf نەدۆزرانەوە)."); return; }
                     gamePath = d.SelectedPath; found = true; installed = File.Exists(Path.Combine(gamePath, "data.rpf.original"));
                     Chip("یاریەکە دۆزرایەوە", GREEN); bMain.Text = installed ? "دووبارە دامەزراندنەوە" : "دامەزراندن"; lbLine.Text = Path.GetFileName(gamePath);
                 }
@@ -406,9 +406,24 @@ class Setup : Form
     void RemoveClick()
     {
         if (busy || !found) return;
-        if (MessageBox.Show("ئەمانە لادەبرێن: " + (cbText.Checked ? "وەرگێڕانی کوردی (فایلی ڕەسەنی یاریەکە دەگەڕێتەوە)  " : "") + (cbMenu.Checked ? "مینیوی مۆد (Kerosene)" : "") + "\r\nبەردەوام دەبیت؟", "لابردن", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        if (!Ask(this, "لابردن", "ئەمانە لادەبرێن: " + (cbText.Checked ? "وەرگێڕانی کوردی (فایلی ڕەسەنی یاریەکە دەگەڕێتەوە)  " : "") + (cbMenu.Checked ? "مینیوی مۆد (Kerosene)" : "") + "\r\nبەردەوام دەبیت؟", "بەڵێ، لایببە", "نەخێر")) return;
         Go(false);
     }
+
+    // Themed message boxes (Kurdish buttons, same look as the window).
+    static bool Ask(IWin32Window owner, string title, string text, string yes, string no)
+    {
+        Form f = new Form(); f.Text = title; f.StartPosition = FormStartPosition.CenterParent; f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false; f.ShowInTaskbar = false;
+        f.BackColor = BGC; f.RightToLeft = RightToLeft.Yes; f.RightToLeftLayout = false; f.ClientSize = new Size(480, 100);
+        Label l = new Label(); l.Text = text; l.Left = 24; l.Top = 22; l.Width = 432; l.AutoSize = false; l.ForeColor = INK; l.Font = new Font("Segoe UI", 11f);
+        Size sz = TextRenderer.MeasureText(text, l.Font, new Size(432, 2000), TextFormatFlags.WordBreak | TextFormatFlags.RightToLeft); l.Height = sz.Height + 6; f.Controls.Add(l);
+        int by = l.Top + l.Height + 22; bool res = false; int bw = no != null ? 212 : 432;
+        PopBtn y = new PopBtn(); y.Text = yes; y.Fill = CORAL; y.FlatStyle = FlatStyle.Flat; y.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold); y.Left = 24; y.Top = by; y.Width = bw; y.Height = 42; y.Click += delegate { res = true; f.Close(); }; f.Controls.Add(y);
+        if (no != null) { PopBtn n = new PopBtn(); n.Text = no; n.Fill = Color.White; n.FlatStyle = FlatStyle.Flat; n.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold); n.Left = 244; n.Top = by; n.Width = 212; n.Height = 42; n.Click += delegate { f.Close(); }; f.Controls.Add(n); }
+        f.ClientSize = new Size(480, by + 42 + 22); f.ShowDialog(owner); return res;
+    }
+
+    void Info(string text) { Ask(this, "GTA VI", text, "باشە", null); }
 
     string AskPlugins()
     {
@@ -424,17 +439,17 @@ class Setup : Form
     void Go(bool install)
     {
         string run = RunningGame();
-        if (run != null) { MessageBox.Show("ئەمە کراوەیە: " + run + "\r\nیاریەکە و VODKA/Ignition دابخە و دووبارە هەوڵ بدەرەوە."); return; }
+        if (run != null) { Info("ئەمە کراوەیە: " + run + "\r\nیاریەکە و VODKA/Ignition دابخە و دووبارە هەوڵ بدەرەوە."); return; }
         string plug = AskPlugins(); if (plug == null) return;
         if (install && cbText.Checked)
         {
             string dd = Path.Combine(gamePath, "data.rpf"), ss = Path.Combine(gamePath, "pack", "story000", "story000.rpf");
             long od = Sz(dd + ".original") >= 0 ? Sz(dd + ".original") : Sz(dd), os = Sz(ss + ".original") >= 0 ? Sz(ss + ".original") : Sz(ss);
             if (od != KnownData || os != KnownStory)
-                if (MessageBox.Show("فایلەکانی یاریەکەی تۆ لەگەڵ وەشانی Xbox 1.0.2.1 ی ئێمە جیاوازن (یان خراپن).\r\ndata.rpf: " + od.ToString("N0") + "  |  story000.rpf: " + os.ToString("N0") + "\r\nڕەنگە یاری دوای دامەزراندن نەکرێتەوە. بەردەوام دەبیت؟", "ئاگاداری", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+                if (!Ask(this, "ئاگاداری", "فایلەکانی یاریەکەی تۆ لەگەڵ وەشانی Xbox 1.0.2.1 ی ئێمە جیاوازن (یان خراپن).\r\ndata.rpf: " + od.ToString("N0") + "  |  story000.rpf: " + os.ToString("N0") + "\r\nڕەنگە یاری دوای دامەزراندن نەکرێتەوە. بەردەوام دەبیت؟", "بەردەوام بە", "پاشگەز بوومەوە")) return;
         }
         string game = gamePath; bool menu = cbMenu.Checked, text = cbText.Checked;
-        if (!text && !menu) { MessageBox.Show("لانیکەم یەک بەش دیاری بکە."); busy = false; return; }
+        if (!text && !menu) { Info("لانیکەم یەک بەش دیاری بکە."); busy = false; return; }
         busy = true; done = false; bMain.Enabled = false; bRemove.Enabled = false; Chip(install ? "دامەزراندن بەردەوامە..." : "لابردن بەردەوامە...", GOLD);
         Thread th = new Thread(delegate ()
         {
@@ -445,7 +460,7 @@ class Setup : Form
             {
                 busy = false; done = ok; bar.Invalidate(); bMain.Enabled = true; bRemove.Enabled = true; RefreshRows();
                 if (ok) { installed = install; Chip(install ? "تەواو بوو! زمانی یاری بکە بە English" : "لابرا", GREEN); bMain.Text = install ? "دووبارە دامەزراندنەوە" : "دامەزراندن"; }
-                else MessageBox.Show(lbLine.Text);
+                else Info(lbLine.Text);
             }));
         });
         th.IsBackground = true; th.Start();
