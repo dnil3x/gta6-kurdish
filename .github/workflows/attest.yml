@@ -1,0 +1,47 @@
+name: Attest release files
+
+# When a release is published, GitHub signs a build-provenance statement for each file.
+# Anyone can then check that a downloaded file was published by this repository:
+#   gh attestation verify GTA6-Kurdish-Setup.exe --repo dannielawatt-cmd/gta6-kurdish
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+
+jobs:
+  attest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.event.release.tag_name }}"
+          if [ -z "$tag" ]; then tag=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName); fi
+          mkdir files
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir files
+          sha256sum files/*
+      - name: Attest
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: 'files/*'
+
+  compile-check:
+    # Builds the installer from the published source, so the source is proven to compile.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile Setup.cs
+        shell: pwsh
+        run: |
+          cd installer
+          'setup=0.0.0', 'payload=0.0.0', 'url=' | Set-Content version.txt
+          Compress-Archive -Path README.md -DestinationPath payload.zip -ErrorAction SilentlyContinue
+          if (-not (Test-Path payload.zip)) { Compress-Archive -Path ..\README.md -DestinationPath payload.zip }
+          & "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -codepage:65001 -target:winexe -win32icon:app.ico -out:check.exe "-resource:payload.zip,payload.zip" "-resource:logo.png,logo.png" "-resource:egg.gif,egg.gif" "-resource:version.txt,version.txt" -r:System.IO.Compression.FileSystem.dll -r:System.IO.Compression.dll -r:System.Windows.Forms.dll -r:System.Drawing.dll Setup.cs
+          if ($LASTEXITCODE -ne 0) { exit 1 }

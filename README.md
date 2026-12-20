@@ -13,6 +13,14 @@ Windows SmartScreen may warn about an unsigned app: check the SHA-256 in `latest
 3. Tick what you want (Kurdish text, mod menu) and press Install. Tick and press Remove to uninstall.
 4. Start the game with the language set to **English**: the text shows in Kurdish.
 
+## Verify the download
+1. **Source code is public** in `installer/` (the installer) and `translation-tools/` (how the translation text is built). Read it and compare. The Git history shows when each part was written.
+2. **SHA-256:** `latest.json` lists the SHA-256 of every release file. Check yours with `certutil -hashfile GTA6-Kurdish-Setup.exe SHA256` (Windows).
+3. **Provenance:** every release file is attested by GitHub Actions. With the GitHub CLI: `gh attestation verify GTA6-Kurdish-Setup.exe --repo dannielawatt-cmd/gta6-kurdish`. This proves the file was published by this repository. It does not prove the contents are safe: read the source for that.
+4. **Third-party files:** Kerosene and vicerpf are included unchanged from their authors (see credits). Compare them with the official downloads.
+
+What is ours: the Kurdish translation, the shaping and wrapping tools, and the installer. The installer builds the archives from the player's own game files; no game files are published.
+
 ## Credits and sources (not made by us)
 This project is only the Kurdish translation and the installer. The tools below belong to their authors; please support them.
 
