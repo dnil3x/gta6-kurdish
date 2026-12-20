@@ -41,7 +41,7 @@ jobs:
         run: |
           cd installer
           'setup=0.0.0', 'payload=0.0.0', 'url=' | Set-Content version.txt
-          Compress-Archive -Path README.md -DestinationPath payload.zip -ErrorAction SilentlyContinue
-          if (-not (Test-Path payload.zip)) { Compress-Archive -Path ..\README.md -DestinationPath payload.zip }
+          'placeholder' | Set-Content dummy.txt
+          Compress-Archive -Path dummy.txt -DestinationPath payload.zip
           & "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" -nologo -codepage:65001 -target:winexe -win32icon:app.ico -out:check.exe "-resource:payload.zip,payload.zip" "-resource:logo.png,logo.png" "-resource:egg.gif,egg.gif" "-resource:version.txt,version.txt" -r:System.IO.Compression.FileSystem.dll -r:System.IO.Compression.dll -r:System.Windows.Forms.dll -r:System.Drawing.dll Setup.cs
           if ($LASTEXITCODE -ne 0) { exit 1 }
