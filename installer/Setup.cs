@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Net;
+using System.Text;
 using System.Security.Cryptography;
 using System.Drawing;
 using System.IO;
@@ -92,6 +93,60 @@ class Setup : Form
         File.Move(tmp, zip);
     }
 
+    const long KnownData = 483953056L, KnownStory = 20035337968L;   // original Xbox 1.0.2.1 data.rpf and story000.rpf
+
+    static long Sz(string p) { try { return File.Exists(p) ? new FileInfo(p).Length : -1; } catch { return -1; } }
+    static string Mb(long b) { return b < 0 ? "missing" : b.ToString("N0") + " bytes (" + (b / 1048576.0).ToString("0.0") + " MB)"; }
+
+    string Diagnose()
+    {
+        StringBuilder sb = new StringBuilder();
+        string g = gamePath, p = plugPath, data = Path.Combine(g.Length > 0 ? g : "x", "data.rpf"), story = Path.Combine(g.Length > 0 ? g : "x", "pack", "story000", "story000.rpf");
+        sb.AppendLine("GTA6 Kurdish setup report");
+        sb.AppendLine("Setup v" + SetupVer + " | payload v" + PayloadVer + " | " + Environment.OSVersion.VersionString);
+        sb.AppendLine("Game folder: " + (g.Length > 0 ? g : "NOT FOUND"));
+        sb.AppendLine("Plugins folder: " + (p.Length > 0 ? p : "NOT FOUND"));
+        if (g.Length > 0)
+        {
+            long d = Sz(data), d0 = Sz(data + ".original"), s2 = Sz(story), s0 = Sz(story + ".original");
+            sb.AppendLine("data.rpf: " + Mb(d)); sb.AppendLine("data.rpf.original: " + Mb(d0));
+            sb.AppendLine("story000.rpf: " + Mb(s2)); sb.AppendLine("story000.rpf.original: " + Mb(s0));
+            long od = d0 >= 0 ? d0 : d, os = s0 >= 0 ? s0 : s2;
+            sb.AppendLine("Original data.rpf is " + (od == KnownData ? "OK (Xbox 1.0.2.1)" : "DIFFERENT from Xbox 1.0.2.1 (expected " + KnownData + ")"));
+            sb.AppendLine("Original story000.rpf is " + (os == KnownStory ? "OK (Xbox 1.0.2.1)" : "DIFFERENT from Xbox 1.0.2.1 (expected " + KnownStory + ")"));
+            bool mod = d0 >= 0 || s0 >= 0;
+            sb.AppendLine("Kurdish text installed: " + (mod ? "yes" : "no"));
+            if (mod && (d < 100000000L || s2 < 10000000000L)) sb.AppendLine("PROBLEM: the built archive looks truncated. Press Remove, then Install again with 22 GB free.");
+            if (d0 < 0 != s0 < 0) sb.AppendLine("PROBLEM: only one .original exists. Press Remove, then Install again.");
+            try { sb.AppendLine("Free space on game drive: " + (new DriveInfo(Path.GetPathRoot(g)).AvailableFreeSpace / 1073741824L) + " GB"); } catch { }
+        }
+        if (p.Length > 0)
+        {
+            string sg = Path.Combine(p, "000-rpf-sigoff.asi");
+            sb.AppendLine("000-rpf-sigoff.asi: " + (File.Exists(sg) ? "present" : "MISSING (the game will stop with 0x80000003)"));
+            bool vodka = p.EndsWith("mods", StringComparison.OrdinalIgnoreCase);
+            if (vodka) sb.AppendLine("ViceHook.dll: " + (File.Exists(Path.Combine(p, "ViceHook.dll")) ? "present" : "MISSING"));
+            string lg = Path.Combine(p, "000-rpf-sigoff.log");
+            if (File.Exists(lg)) { try { string t = File.ReadAllText(lg); sb.AppendLine("sigoff log: " + (t.Contains("signature check off") ? "signature check is switched off (good)" : "never reported success: the plugin did not patch the game")); } catch { } }
+            else sb.AppendLine("sigoff log: not created yet (start the game once)");
+            try { string cl = Path.Combine(Path.GetDirectoryName(p), "CHANGELOG.md"); if (File.Exists(cl)) foreach (string l in File.ReadLines(cl)) if (l.StartsWith("## ")) { sb.AppendLine("VODKA: " + l.Substring(3).Split('-')[0].Trim()); break; } } catch { }
+        }
+        return sb.ToString();
+    }
+
+    void ShowReport()
+    {
+        string r = Diagnose();
+        Form f = new Form(); f.Text = "پشکنین"; f.ClientSize = new Size(620, 460); f.StartPosition = FormStartPosition.CenterParent; f.BackColor = BGC; f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false;
+        TextBox t = new TextBox(); t.Multiline = true; t.ReadOnly = true; t.ScrollBars = ScrollBars.Vertical; t.Text = r.Replace("\n", "\r\n"); t.Left = 16; t.Top = 16; t.Width = 588; t.Height = 380; t.Font = new Font("Consolas", 9.5f); t.BackColor = Color.White; t.ForeColor = INK; t.RightToLeft = RightToLeft.No; f.Controls.Add(t);
+        PopBtn c = new PopBtn(); c.Text = "کۆپی کردنی ڕاپۆرت"; c.Fill = CORAL; c.Left = 16; c.Top = 406; c.Width = 290; c.Height = 42; c.FlatStyle = FlatStyle.Flat; c.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        c.Click += delegate { try { Clipboard.SetText(r); c.Text = "کۆپی کرا"; } catch { } };
+        f.Controls.Add(c);
+        PopBtn x = new PopBtn(); x.Text = "داخستن"; x.Fill = Color.White; x.Left = 314; x.Top = 406; x.Width = 290; x.Height = 42; x.FlatStyle = FlatStyle.Flat; x.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        x.Click += delegate { f.Close(); }; f.Controls.Add(x);
+        f.ShowDialog(this);
+    }
+
     void CheckUpdate()
     {
         try
@@ -161,7 +216,7 @@ class Setup : Form
 
     Setup()
     {
-        Text = "ژێرنووسی کوردی - GTA VI"; ClientSize = new Size(540, 624); StartPosition = FormStartPosition.CenterScreen;
+        Text = "ژێرنووسی کوردی - GTA VI"; ClientSize = new Size(540, 650); StartPosition = FormStartPosition.CenterScreen;
         FormBorderStyle = FormBorderStyle.FixedSingle; MaximizeBox = false; BackColor = BGC; ForeColor = TXT; DoubleBuffered = true;
         Font = new Font("Segoe UI", 10f); RightToLeft = RightToLeft.Yes; RightToLeftLayout = false;
         using (Stream ls = Assembly.GetExecutingAssembly().GetManifestResourceStream("logo.png")) { logo = Image.FromStream(ls); }
@@ -190,6 +245,8 @@ class Setup : Form
         cbMenu = new CheckBox(); cbMenu.Checked = false; cbMenu.BackColor = Color.White; cbMenu.Left = 440; cbMenu.Top = 312 + 8 + 30 + 5; cbMenu.Width = 22; cbMenu.Height = 22; cbMenu.Cursor = Cursors.Hand; Controls.Add(cbMenu); cbMenu.BringToFront();
         bRemove = new PopBtn(); bRemove.Text = "لابردنی ئەوانەی دیاریکراون"; bRemove.Fill = Color.White; bRemove.Left = 60; bRemove.Top = 478; bRemove.Width = 420; bRemove.Height = 42; bRemove.FlatStyle = FlatStyle.Flat; bRemove.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold); bRemove.Cursor = Cursors.Hand; Controls.Add(bRemove);
         bRemove.Click += delegate { RemoveClick(); };
+        Label lbDiag = new Label(); lbDiag.Text = "پشکنین (بۆ ڕاپۆرتی کێشە)"; lbDiag.Left = 40; lbDiag.Top = 586; lbDiag.Width = 460; lbDiag.Height = 24; lbDiag.ForeColor = MUTED; lbDiag.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold); lbDiag.TextAlign = ContentAlignment.MiddleCenter; lbDiag.Cursor = Cursors.Hand; Controls.Add(lbDiag);
+        lbDiag.Click += delegate { ShowReport(); }; lbDiag.MouseEnter += delegate { lbDiag.ForeColor = CORAL; }; lbDiag.MouseLeave += delegate { lbDiag.ForeColor = MUTED; };
         Shown += delegate { tm.Interval = 25; tm.Tick += delegate { pos += 7; if (busy) bar.Invalidate(); }; tm.Start(); Thread th = new Thread(AutoDetect); th.IsBackground = true; th.Start(); Thread uth = new Thread(CheckUpdate); uth.IsBackground = true; uth.Start(); };
     }
 
@@ -369,6 +426,13 @@ class Setup : Form
         string run = RunningGame();
         if (run != null) { MessageBox.Show("ئەمە کراوەیە: " + run + "\r\nیاریەکە و VODKA/Ignition دابخە و دووبارە هەوڵ بدەرەوە."); return; }
         string plug = AskPlugins(); if (plug == null) return;
+        if (install && cbText.Checked)
+        {
+            string dd = Path.Combine(gamePath, "data.rpf"), ss = Path.Combine(gamePath, "pack", "story000", "story000.rpf");
+            long od = Sz(dd + ".original") >= 0 ? Sz(dd + ".original") : Sz(dd), os = Sz(ss + ".original") >= 0 ? Sz(ss + ".original") : Sz(ss);
+            if (od != KnownData || os != KnownStory)
+                if (MessageBox.Show("فایلەکانی یاریەکەی تۆ لەگەڵ وەشانی Xbox 1.0.2.1 ی ئێمە جیاوازن (یان خراپن).\r\ndata.rpf: " + od.ToString("N0") + "  |  story000.rpf: " + os.ToString("N0") + "\r\nڕەنگە یاری دوای دامەزراندن نەکرێتەوە. بەردەوام دەبیت؟", "ئاگاداری", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+        }
         string game = gamePath; bool menu = cbMenu.Checked, text = cbText.Checked;
         if (!text && !menu) { MessageBox.Show("لانیکەم یەک بەش دیاری بکە."); busy = false; return; }
         busy = true; done = false; bMain.Enabled = false; bRemove.Enabled = false; Chip(install ? "دامەزراندن بەردەوامە..." : "لابردن بەردەوامە...", GOLD);
@@ -443,6 +507,8 @@ class Setup : Form
                 pr.BeginOutputReadLine(); pr.BeginErrorReadLine(); pr.WaitForExit();
                 string nd = Path.Combine(outd, "data.rpf"), ns = Path.Combine(outd, "pack", "story000", "story000.rpf");
                 if (pr.ExitCode != 0 || !File.Exists(nd)) throw new Exception("بنیاتنانی شکستی هێنا. هیچ شتێک لە یاریەکە نەگۆڕدرا.");
+                long od0 = Sz(data), os0 = Sz(story);
+                if (Sz(nd) < od0 * 9 / 10 || (File.Exists(ns) && Sz(ns) < os0 * 9 / 10)) throw new Exception("فایلی بنیاتنراو ناتەواوە (کورتتر لە ڕەسەنەکە). هیچ شتێک نەگۆڕدرا. شوێنی بەتاڵ و دیسکەکە بپشکنە، پاشان دووبارە هەوڵ بدەرەوە.");
                 File.Move(data, data + ".original"); File.Move(nd, data);
                 if (File.Exists(ns)) { File.Move(story, story + ".original"); File.Move(ns, story); }
                 File.Copy(Path.Combine(p, "plugins", "000-rpf-sigoff.asi"), Path.Combine(plug, "000-rpf-sigoff.asi"), true);

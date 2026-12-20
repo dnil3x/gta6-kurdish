@@ -1,9 +1,9 @@
 {
-  "setupVersion": "1.0.2",
+  "setupVersion": "1.0.3",
   "setupUrl": "https://github.com/dnil3x/gta6-kurdish/releases/latest/download/GTA6-Kurdish-Setup.exe",
-  "setupSha256": "b30851dda3b175078d3f71596033a20d3eb8fc9168938c1ecae610b0ba8607e0",
+  "setupSha256": "088ff2e51f0aa2afe41816fb751f201ec35081926e6162bf80751c3556ff94a2",
   "payloadVersion": "1.0.2",
   "payloadUrl": "https://github.com/dnil3x/gta6-kurdish/releases/latest/download/payload.zip",
   "payloadSha256": "97149ab0b20803ccaeeb712713db9c8e21bff99afca0119429f637658d82aec9",
-  "notes": ""
+  "notes": "دوگمەی پشکنین (بۆ ڕاپۆرتی کێشە) و پشکنینی ئارامتری دامەزراندن"
 }

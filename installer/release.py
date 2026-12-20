@@ -7,7 +7,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 ap = argparse.ArgumentParser()
 ap.add_argument('--setup', default='1.0.0'); ap.add_argument('--payload', default='1.0.0')
 ap.add_argument('--manifest-url', default=''); ap.add_argument('--base-url', default=''); ap.add_argument('--notes', default='')
-ap.add_argument('--out', default='release'); ap.add_argument('--lite', action='store_true', help='do not embed payload.zip in the EXE (downloaded on first run)')
+ap.add_argument('--out', default='release'); ap.add_argument('--reuse-payload', default='', help='use this existing payload.zip instead of rebuilding it'); ap.add_argument('--lite', action='store_true', help='do not embed payload.zip in the EXE (downloaded on first run)')
 a = ap.parse_args()
 SRC = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(SRC)
 M = os.path.expandvars(r'%LOCALAPPDATA%\VODKA\mods')
@@ -18,13 +18,16 @@ def sha(p):
         for b in iter(lambda: f.read(1 << 20), b''): h.update(b)
     return h.hexdigest()
 # 1. payload
-with zipfile.ZipFile('payload.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
-    for root, _, fs in os.walk(R + r'\mod'):
-        for f in fs: z.write(os.path.join(root, f), 'mod/' + os.path.relpath(os.path.join(root, f), R + r'\mod').replace('\\', '/'))
-    z.write(R + r'\tools\vicerpf.exe', 'tools/vicerpf.exe'); z.write(R + r'\tools\names.txt', 'tools/names.txt')
-    z.write(M + r'\000-rpf-sigoff.asi', 'plugins/000-rpf-sigoff.asi'); z.write(M + r'\Kerosene.asi', 'kerosene/Kerosene.asi')
-    for root, _, fs in os.walk(M + r'\Kerosene'):
-        for f in fs: z.write(os.path.join(root, f), 'kerosene/Kerosene/' + os.path.relpath(os.path.join(root, f), M + r'\Kerosene').replace('\\', '/'))
+if a.reuse_payload:
+    shutil.copy(a.reuse_payload, 'payload.zip')
+else:
+  with zipfile.ZipFile('payload.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+      for root, _, fs in os.walk(R + r'\mod'):
+          for f in fs: z.write(os.path.join(root, f), 'mod/' + os.path.relpath(os.path.join(root, f), R + r'\mod').replace('\\', '/'))
+      z.write(R + r'\tools\vicerpf.exe', 'tools/vicerpf.exe'); z.write(R + r'\tools\names.txt', 'tools/names.txt')
+      z.write(M + r'\000-rpf-sigoff.asi', 'plugins/000-rpf-sigoff.asi'); z.write(M + r'\Kerosene.asi', 'kerosene/Kerosene.asi')
+      for root, _, fs in os.walk(M + r'\Kerosene'):
+          for f in fs: z.write(os.path.join(root, f), 'kerosene/Kerosene/' + os.path.relpath(os.path.join(root, f), M + r'\Kerosene').replace('\\', '/'))
 # 2. version resource + compile
 open('version.txt', 'w').write(f'setup={a.setup}\npayload={a.payload}\nurl={a.manifest_url}\n')
 csc = r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
