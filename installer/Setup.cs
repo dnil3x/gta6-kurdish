@@ -93,7 +93,8 @@ class Setup : Form
         File.Move(tmp, zip);
     }
 
-    const long KnownData = 483953056L, KnownStory = 20035337968L;   // original Xbox 1.0.2.1 data.rpf and story000.rpf
+    // Xbox 1.0.2.1 (exe SHA-256 e95020b2...): the pristine release archives, and the maintainer's copy that an earlier tool had already modified.
+    static bool KnownOk(long d, long s2) { return (d == 481544304L && s2 == 20022508672L) || (d == 483953056L && s2 == 20035337968L); }
 
     static long Sz(string p) { try { return File.Exists(p) ? new FileInfo(p).Length : -1; } catch { return -1; } }
     static string Mb(long b) { return b < 0 ? "missing" : b.ToString("N0") + " bytes (" + (b / 1048576.0).ToString("0.0") + " MB)"; }
@@ -157,8 +158,7 @@ class Setup : Form
             sb.AppendLine("data.rpf: " + Mb(d)); sb.AppendLine("data.rpf.original: " + Mb(d0));
             sb.AppendLine("story000.rpf: " + Mb(s2)); sb.AppendLine("story000.rpf.original: " + Mb(s0));
             long od = d0 >= 0 ? d0 : d, os = s0 >= 0 ? s0 : s2;
-            sb.AppendLine("Original data.rpf is " + (od == KnownData ? "OK (Xbox 1.0.2.1)" : "DIFFERENT from Xbox 1.0.2.1 (expected " + KnownData + ")"));
-            sb.AppendLine("Original story000.rpf is " + (os == KnownStory ? "OK (Xbox 1.0.2.1)" : "DIFFERENT from Xbox 1.0.2.1 (expected " + KnownStory + ")"));
+            sb.AppendLine("Original archives: " + (KnownOk(od, os) ? "match the known Xbox 1.0.2.1 release" : "DIFFERENT from every known Xbox 1.0.2.1 release (data " + od + ", story " + os + ")"));
             try { string mf = Path.Combine(g, "appxmanifest.xml"); if (File.Exists(mf)) { Match mm = Regex.Match(File.ReadAllText(mf), "Version=\"([0-9.]+)\""); sb.AppendLine("appx version: " + (mm.Success ? mm.Groups[1].Value : "?")); } else sb.AppendLine("appxmanifest.xml: missing"); } catch { }
             try { string ex = Path.Combine(g, "game_scarlett_master.exe"); if (File.Exists(ex)) { sb.AppendLine("game exe: " + Mb(Sz(ex))); sb.AppendLine("game exe SHA-256: " + Sha256(ex)); } else sb.AppendLine("game_scarlett_master.exe: missing"); } catch { }
             GameProbe gp = Probe(g);
@@ -185,34 +185,37 @@ class Setup : Form
     }
 
     // Read-only: asks vicerpf to check every translated file against this game. Writes nothing to the game folder.
+    string RunCheck(string p, string game, out bool ok)
+    {
+        ok = false;
+        ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(p, "tools", "vicerpf.exe"), "mod check \"" + game + "\" \"" + Path.Combine(p, "mod") + "\"");
+        psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
+        psi.EnvironmentVariables["VICERPF_NAMES"] = Path.Combine(p, "tools", "names.txt");
+        Process pr = Process.Start(psi); StringBuilder o = new StringBuilder();
+        pr.OutputDataReceived += delegate (object s2, DataReceivedEventArgs e) { if (e.Data != null) o.AppendLine(e.Data); };
+        pr.ErrorDataReceived += delegate (object s2, DataReceivedEventArgs e) { if (e.Data != null) o.AppendLine(e.Data); };
+        pr.BeginOutputReadLine(); pr.BeginErrorReadLine();
+        bool timedOut = false;
+        if (!pr.WaitForExit(150000)) { timedOut = true; try { pr.Kill(); } catch { } pr.WaitForExit(); }
+        string t = o.ToString(); Match m = Regex.Match(t, "(\\d+) files: (\\d+) errors");
+        int errs = m.Success ? int.Parse(m.Groups[2].Value) : -1;
+        if (timedOut) t += "\ntimeout error: the check did not finish in 150 seconds";
+        StringBuilder sb = new StringBuilder(); sb.AppendLine("--- compatibility check (read-only, nothing was written to the game) ---");
+        sb.AppendLine(timedOut ? "the check did not finish in 150 seconds and was stopped" : m.Success ? m.Value + ", exit code " + pr.ExitCode : "vicerpf could not read this game (exit code " + pr.ExitCode + ")");
+        if (!timedOut && errs == 0 && pr.ExitCode == 0) { ok = true; sb.AppendLine("RESULT: the translation files fit this game. NOT verified inside the game itself."); }
+        else
+        {
+            sb.AppendLine("RESULT: NOT compatible.");
+            int n = 0; foreach (string l in t.Split('\n')) if (l.ToLowerInvariant().Contains("error") && n++ < 8) sb.AppendLine("  " + (l.Length > 150 ? l.Substring(0, 150) : l.Trim()));
+        }
+        return sb.ToString();
+    }
+
+    // Read-only: asks vicerpf to check every translated file against this game. Writes nothing to the game folder.
     string CompatReport(string game)
     {
         string res;
-        try
-        {
-            Extract(); string p = Path.Combine(temp, "p");
-            ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(p, "tools", "vicerpf.exe"), "mod check \"" + game + "\" \"" + Path.Combine(p, "mod") + "\"");
-            psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
-            psi.EnvironmentVariables["VICERPF_NAMES"] = Path.Combine(p, "tools", "names.txt");
-            Process pr = Process.Start(psi); StringBuilder o = new StringBuilder();
-            pr.OutputDataReceived += delegate (object s2, DataReceivedEventArgs e) { if (e.Data != null) o.AppendLine(e.Data); };
-            pr.ErrorDataReceived += delegate (object s2, DataReceivedEventArgs e) { if (e.Data != null) o.AppendLine(e.Data); };
-            pr.BeginOutputReadLine(); pr.BeginErrorReadLine();
-            bool timedOut = false;
-            if (!pr.WaitForExit(150000)) { timedOut = true; try { pr.Kill(); } catch { } pr.WaitForExit(); }
-            string t = o.ToString(); Match m = Regex.Match(t, "(\\d+) files: (\\d+) errors");
-            if (timedOut) t += "\ntimeout error: the check did not finish in 150 seconds";
-            int errs = m.Success ? int.Parse(m.Groups[2].Value) : -1;
-            StringBuilder sb = new StringBuilder(); sb.AppendLine("--- compatibility check (read-only, nothing was written to the game) ---");
-            sb.AppendLine(timedOut ? "the check did not finish in 150 seconds and was stopped" : m.Success ? m.Value + ", exit code " + pr.ExitCode : "vicerpf could not read this game (exit code " + pr.ExitCode + ")");
-            if (!timedOut && errs == 0 && pr.ExitCode == 0) sb.AppendLine("RESULT: the translation files fit this game. NOT verified inside the game itself.");
-            else
-            {
-                sb.AppendLine("RESULT: NOT compatible.");
-                int n = 0; foreach (string l in t.Split('\n')) if (l.ToLowerInvariant().Contains("error") && n++ < 8) sb.AppendLine("  " + (l.Length > 150 ? l.Substring(0, 150) : l.Trim()));
-            }
-            res = sb.ToString();
-        }
+        try { Extract(); bool ok; res = RunCheck(Path.Combine(temp, "p"), game, out ok); }
         catch (Exception e) { res = "--- compatibility check failed: " + e.Message + " ---\n"; }
         try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch { }
         return res;
@@ -544,7 +547,7 @@ class Setup : Form
         {
             GameProbe gp = Probe(gamePath);
             if (gp.broken) { Info("یاریەکەت لە دۆخێکی تێکچوودایە: تەنها یەکێک لە فایلە ڕەسەنەکان (`.original`) ماوە.\r\nبەبێ ئەوەی هیچ شتێک بگۆڕدرێت، پێویستە فایلی data.rpf و story000.rpf لە سەرچاوەی ڕەسەنی یاریەکەت دووبارە کۆپی بکەیتەوە، دواتر دووبارە هەوڵ بدەرەوە."); return; }
-            if (gp.od != KnownData || gp.os != KnownStory)
+            if (!KnownOk(gp.od, gp.os))
             { Info("ئەم وەرگێڕانە تەنها بۆ یاریی Xbox 1.0.2.1 دروست کراوە و یاریەکەی تۆ وەشانێکی تر یان کۆپییەکی تایبەتە (Recomp و هاوشێوەکانی).\r\ndata.rpf: " + gp.od.ToString("N0") + "  |  story000.rpf: " + gp.os.ToString("N0") + "\r\nبۆ پاراستنی یاریەکەت، هیچ شتێک دانامەزرێت."); return; }
         }
         string game = gamePath; bool menu = cbMenu.Checked, text = cbText.Checked;
@@ -606,6 +609,10 @@ class Setup : Form
         {
             if (install)
             {
+                Chip("پشکنینی گونجانی فایلەکان (30 چرکە)...", GOLD); Log("پشکنینی گونجانی فایلەکان لەگەڵ یاریەکەت (تەنها خوێندنەوە)...");
+                bool cok; string crep = RunCheck(p, game, out cok);
+                if (!cok) { try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "GTA6KU-setup.log"), crep + "\r\n"); } catch { } throw new Exception("فایلەکانی وەرگێڕان لەگەڵ ئەم یاریە ناگونجێن (پشکنین شکستی هێنا). هیچ شتێک نەگۆڕدرا. «پشکنین» بکە و ڕاپۆرتەکە بنێرە."); }
+                Chip("دامەزراندن بەردەوامە...", GOLD);
                 long need = 22L * 1024 * 1024 * 1024;
                 if (new DriveInfo(Path.GetPathRoot(game)).AvailableFreeSpace < need) throw new Exception("شوێنی بەتاڵی 22 GB پێویستە لەسەر دیسکی یاریەکە.");
                 GameProbe gp0 = Probe(game);

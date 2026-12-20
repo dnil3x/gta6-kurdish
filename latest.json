@@ -1,9 +1,9 @@
 {
-  "setupVersion": "1.0.6",
+  "setupVersion": "1.0.7",
   "setupUrl": "https://github.com/dnil3x/gta6-kurdish/releases/latest/download/GTA6-Kurdish-Setup.exe",
-  "setupSha256": "483719b9b814d1ebb4ec60b2c038b623b5a1aae245b7a454eeb2e9e6d3d7b474",
+  "setupSha256": "c07b6ff3df460ff6edf5f6977fa558cfc15287dda8f0318a0a86282a07f47de6",
   "payloadVersion": "1.0.2",
   "payloadUrl": "https://github.com/dnil3x/gta6-kurdish/releases/latest/download/payload.zip",
   "payloadSha256": "97149ab0b20803ccaeeb712713db9c8e21bff99afca0119429f637658d82aec9",
-  "notes": "پشکنینی گونجان (تەنها خوێندنەوە) لە پەنجەرەی «پشکنین»: بۆ زانینی ئایا فایلەکانی وەرگێڕان لەگەڵ یاریەکەت دەگونجێن. هیچ شتێک ناگۆڕێت"
+  "notes": "پشتگیری وەشانی ڕەسەنی یاری (CYBERLEEK 1.0.2.1) و پشکنینی گونجانی خۆکار پێش هەر دامەزراندنێک"
 }
