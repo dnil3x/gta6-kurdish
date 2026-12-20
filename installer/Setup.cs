@@ -184,15 +184,63 @@ class Setup : Form
         return sb.ToString();
     }
 
+    // Read-only: asks vicerpf to check every translated file against this game. Writes nothing to the game folder.
+    string CompatReport(string game)
+    {
+        string res;
+        try
+        {
+            Extract(); string p = Path.Combine(temp, "p");
+            ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(p, "tools", "vicerpf.exe"), "mod check \"" + game + "\" \"" + Path.Combine(p, "mod") + "\"");
+            psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
+            psi.EnvironmentVariables["VICERPF_NAMES"] = Path.Combine(p, "tools", "names.txt");
+            Process pr = Process.Start(psi); StringBuilder o = new StringBuilder();
+            pr.OutputDataReceived += delegate (object s2, DataReceivedEventArgs e) { if (e.Data != null) o.AppendLine(e.Data); };
+            pr.ErrorDataReceived += delegate (object s2, DataReceivedEventArgs e) { if (e.Data != null) o.AppendLine(e.Data); };
+            pr.BeginOutputReadLine(); pr.BeginErrorReadLine();
+            bool timedOut = false;
+            if (!pr.WaitForExit(150000)) { timedOut = true; try { pr.Kill(); } catch { } pr.WaitForExit(); }
+            string t = o.ToString(); Match m = Regex.Match(t, "(\\d+) files: (\\d+) errors");
+            if (timedOut) t += "\ntimeout error: the check did not finish in 150 seconds";
+            int errs = m.Success ? int.Parse(m.Groups[2].Value) : -1;
+            StringBuilder sb = new StringBuilder(); sb.AppendLine("--- compatibility check (read-only, nothing was written to the game) ---");
+            sb.AppendLine(timedOut ? "the check did not finish in 150 seconds and was stopped" : m.Success ? m.Value + ", exit code " + pr.ExitCode : "vicerpf could not read this game (exit code " + pr.ExitCode + ")");
+            if (!timedOut && errs == 0 && pr.ExitCode == 0) sb.AppendLine("RESULT: the translation files fit this game. NOT verified inside the game itself.");
+            else
+            {
+                sb.AppendLine("RESULT: NOT compatible.");
+                int n = 0; foreach (string l in t.Split('\n')) if (l.ToLowerInvariant().Contains("error") && n++ < 8) sb.AppendLine("  " + (l.Length > 150 ? l.Substring(0, 150) : l.Trim()));
+            }
+            res = sb.ToString();
+        }
+        catch (Exception e) { res = "--- compatibility check failed: " + e.Message + " ---\n"; }
+        try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch { }
+        return res;
+    }
+
     void ShowReport()
     {
         string r = Diagnose();
         Form f = new Form(); f.Text = "پشکنین"; f.ClientSize = new Size(620, 460); f.StartPosition = FormStartPosition.CenterParent; f.BackColor = BGC; f.FormBorderStyle = FormBorderStyle.FixedDialog; f.MaximizeBox = false; f.MinimizeBox = false;
         TextBox t = new TextBox(); t.Multiline = true; t.ReadOnly = true; t.ScrollBars = ScrollBars.Vertical; t.Text = r.Replace("\n", "\r\n"); t.Left = 16; t.Top = 16; t.Width = 588; t.Height = 380; t.Font = new Font("Consolas", 9.5f); t.BackColor = Color.White; t.ForeColor = INK; t.RightToLeft = RightToLeft.No; f.Controls.Add(t); f.Shown += delegate { t.Select(0, 0); };
-        PopBtn c = new PopBtn(); c.Text = "کۆپی کردنی ڕاپۆرت"; c.Fill = CORAL; c.Left = 16; c.Top = 406; c.Width = 290; c.Height = 42; c.FlatStyle = FlatStyle.Flat; c.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        PopBtn c = new PopBtn(); c.Text = "کۆپی کردنی ڕاپۆرت"; c.Fill = CORAL; c.Left = 16; c.Top = 406; c.Width = 188; c.Height = 42; c.FlatStyle = FlatStyle.Flat; c.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
         c.Click += delegate { try { Clipboard.SetText(r); c.Text = "کۆپی کرا"; } catch { } };
         f.Controls.Add(c);
-        PopBtn x = new PopBtn(); x.Text = "داخستن"; x.Fill = Color.White; x.Left = 314; x.Top = 406; x.Width = 290; x.Height = 42; x.FlatStyle = FlatStyle.Flat; x.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
+        PopBtn k = new PopBtn(); k.Text = "پشکنینی گونجان"; k.Fill = Color.White; k.Left = 216; k.Top = 406; k.Width = 188; k.Height = 42; k.FlatStyle = FlatStyle.Flat; k.Font = new Font("Segoe UI", 10f, FontStyle.Bold);
+        k.Click += delegate
+        {
+            if (busy) { Info("چاوەڕێ بکە تا کارەکەی ئێستا تەواو دەبێت."); return; }
+            if (gamePath.Length == 0) { Info("یاریەکە نەدۆزرایەوە."); return; }
+            k.Enabled = false; k.Text = "چاوەڕێ بکە (30 چرکە)..."; string gp = gamePath;
+            Thread th2 = new Thread(delegate ()
+            {
+                string cr = CompatReport(gp);
+                f.BeginInvoke(new Action(delegate { r = r + "\n" + cr; t.Text = r.Replace("\n", "\r\n"); t.Select(0, 0); k.Text = "پشکنینی گونجان"; k.Enabled = true; }));
+            });
+            th2.IsBackground = true; th2.Start();
+        };
+        f.Controls.Add(k);
+        PopBtn x = new PopBtn(); x.Text = "داخستن"; x.Fill = Color.White; x.Left = 416; x.Top = 406; x.Width = 188; x.Height = 42; x.FlatStyle = FlatStyle.Flat; x.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold);
         x.Click += delegate { f.Close(); }; f.Controls.Add(x);
         f.ShowDialog(this);
     }
@@ -243,7 +291,7 @@ class Setup : Form
     }
 
     [STAThread]
-    static void Main(string[] args) { LoadVersion(); if (args.Length == 3 && args[0] == "--probe") { GameProbe q = Probe(args[1]); File.WriteAllText(args[2], q.cd + " " + q.cs + " od=" + q.od + " os=" + q.os + " md=" + q.md + " ms=" + q.ms + " broken=" + q.broken + " stale=" + q.stale + " mod=" + q.mod + " plug=" + NormPlug(args[1])); Environment.Exit(0); } if (args.Length == 2 && args[0] == "--fetch-test") { try { FetchPayload(args[1]); Environment.Exit(0); } catch (Exception e) { File.WriteAllText(args[1] + ".err", e.Message); Environment.Exit(2); } } Application.EnableVisualStyles(); Application.Run(new Setup()); }
+    static void Main(string[] args) { LoadVersion(); if (args.Length == 3 && args[0] == "--compat") { Setup sx = new Setup(); File.WriteAllText(args[2], sx.CompatReport(args[1])); Environment.Exit(0); } if (args.Length == 3 && args[0] == "--probe") { GameProbe q = Probe(args[1]); File.WriteAllText(args[2], q.cd + " " + q.cs + " od=" + q.od + " os=" + q.os + " md=" + q.md + " ms=" + q.ms + " broken=" + q.broken + " stale=" + q.stale + " mod=" + q.mod + " plug=" + NormPlug(args[1])); Environment.Exit(0); } if (args.Length == 2 && args[0] == "--fetch-test") { try { FetchPayload(args[1]); Environment.Exit(0); } catch (Exception e) { File.WriteAllText(args[1] + ".err", e.Message); Environment.Exit(2); } } Application.EnableVisualStyles(); Application.Run(new Setup()); }
 
     static System.Drawing.Drawing2D.GraphicsPath RR(Rectangle r, int d)
     {

@@ -1,9 +1,9 @@
 {
-  "setupVersion": "1.0.5",
+  "setupVersion": "1.0.6",
   "setupUrl": "https://github.com/dnil3x/gta6-kurdish/releases/latest/download/GTA6-Kurdish-Setup.exe",
-  "setupSha256": "66a44fb7d2078c2def22f6d8fd718ac10553e66f92adda66f85a83c651ab2753",
+  "setupSha256": "483719b9b814d1ebb4ec60b2c038b623b5a1aae245b7a454eeb2e9e6d3d7b474",
   "payloadVersion": "1.0.2",
   "payloadUrl": "https://github.com/dnil3x/gta6-kurdish/releases/latest/download/payload.zip",
   "payloadSha256": "97149ab0b20803ccaeeb712713db9c8e21bff99afca0119429f637658d82aec9",
-  "notes": "پاراستنی یاری: دامەزراندن دەوەستێت ئەگەر وەشانی یاری جیاواز یان تێکچوو بێت، VODKAی portable دەدۆزرێتەوە، و پاراستن لە نوێبوونەوەی یاری"
+  "notes": "پشکنینی گونجان (تەنها خوێندنەوە) لە پەنجەرەی «پشکنین»: بۆ زانینی ئایا فایلەکانی وەرگێڕان لەگەڵ یاریەکەت دەگونجێن. هیچ شتێک ناگۆڕێت"
 }
