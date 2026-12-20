@@ -167,6 +167,7 @@ class Setup : Form
             sb.AppendLine("Kurdish text installed: " + (mod ? "yes" : "no"));
             if (mod && (d < 100000000L || s2 < 10000000000L)) sb.AppendLine("PROBLEM: the built archive looks truncated. Press Remove, then Install again with 22 GB free.");
             if (d0 < 0 != s0 < 0) sb.AppendLine("PROBLEM: only one .original exists. Press Remove, then Install again.");
+            try { string par = Path.GetDirectoryName(g.TrimEnd('\\')); string lb = par != null ? Path.Combine(par, "GTA6KU-build") : null; if (lb != null && Directory.Exists(lb)) sb.AppendLine("NOTE: an unfinished build folder exists: " + lb + " (" + (DirSize(lb) / 1073741824L) + " GB). It is safe to delete."); } catch { }
             try { sb.AppendLine("Free space on game drive: " + (new DriveInfo(Path.GetPathRoot(g)).AvailableFreeSpace / 1073741824L) + " GB"); } catch { }
         }
         if (p.Length > 0)
@@ -557,7 +558,7 @@ class Setup : Form
         {
             bool ok = true;
             try { Work(game, plug, install, text, menu, false); }
-            catch (Exception e) { ok = false; Log("هەڵە: " + e.Message); Chip("هەڵەیەک ڕوویدا", RED); }
+            catch (Exception e) { CleanBuild(); try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch { } ok = false; Log("هەڵە: " + e.Message); Chip("هەڵەیەک ڕوویدا", RED); }
             BeginInvoke(new Action(delegate
             {
                 busy = false; done = ok; bar.Invalidate(); bMain.Enabled = true; bRemove.Enabled = true; RefreshRows();
@@ -600,6 +601,26 @@ class Setup : Form
         foreach (string d in Directory.GetDirectories(a)) CopyDir(d, Path.Combine(b, Path.GetFileName(d)));
     }
 
+    string buildDirUsed;
+
+    static long DirSize(string d) { long n = 0; foreach (string f in Directory.GetFiles(d, "*", SearchOption.AllDirectories)) { try { n += new FileInfo(f).Length; } catch { } } return n; }
+
+    // The new archives are built on the SAME drive as the game, so nothing is copied across drives and the C: drive is left alone.
+    static string ChooseBuildDir(string game, string tempFallback)
+    {
+        string g = game.TrimEnd('\\');
+        List<string> cands = new List<string>();
+        try { string par = Path.GetDirectoryName(g); if (!string.IsNullOrEmpty(par)) cands.Add(Path.Combine(par, "GTA6KU-build")); } catch { }
+        cands.Add(Path.Combine(g, "GTA6KU-build"));
+        foreach (string c in cands)
+        {
+            try { if (Directory.Exists(c)) Directory.Delete(c, true); Directory.CreateDirectory(c); File.WriteAllText(Path.Combine(c, "t.txt"), "x"); File.Delete(Path.Combine(c, "t.txt")); return c; } catch { }
+        }
+        return Path.Combine(tempFallback, "out");
+    }
+
+    void CleanBuild() { try { if (buildDirUsed != null && Directory.Exists(buildDirUsed)) Directory.Delete(buildDirUsed, true); } catch { } }
+
     void Work(string game, string plug, bool install, bool text, bool menu, bool leo)
     {
         string p = Path.Combine(temp, "p");
@@ -615,6 +636,8 @@ class Setup : Form
                 Chip("دامەزراندن بەردەوامە...", GOLD);
                 long need = 22L * 1024 * 1024 * 1024;
                 if (new DriveInfo(Path.GetPathRoot(game)).AvailableFreeSpace < need) throw new Exception("شوێنی بەتاڵی 22 GB پێویستە لەسەر دیسکی یاریەکە.");
+                string bdir = ChooseBuildDir(game, temp); buildDirUsed = bdir;
+                if (!string.Equals(Path.GetPathRoot(bdir), Path.GetPathRoot(game), StringComparison.OrdinalIgnoreCase) && new DriveInfo(Path.GetPathRoot(bdir)).AvailableFreeSpace < need) throw new Exception("شوێنی بەتاڵی 22 GB پێویستە لەسەر دیسکی " + Path.GetPathRoot(bdir) + " (فۆڵدەری کاتی).");
                 GameProbe gp0 = Probe(game);
                 if (gp0.stale) { Log("یاری دوای دامەزراندنەکەی پێشوو نوێ کراوەتەوە: فایلی ڕەسەنی کۆن دەسڕدرێتەوە و فایلە نوێیەکانی یاری بەکار دێن."); try { File.Delete(data + ".original"); File.Delete(story + ".original"); File.Delete(data + ".kurdish"); } catch { } }
                 else
@@ -623,14 +646,19 @@ class Setup : Form
                     if (File.Exists(story + ".original")) { File.Copy(story + ".original", story, true); File.Delete(story + ".original"); }
                 }
                 Log("دروستکردنی data.rpf و story000.rpf... ئەمە چەند خولەکێک دەخایەنێت.");
-                string outd = Path.Combine(temp, "out");
+                string outd = buildDirUsed;
                 ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(p, "tools", "vicerpf.exe"), "mod pack \"" + game + "\" \"" + Path.Combine(p, "mod") + "\" -o \"" + outd + "\"");
                 psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.RedirectStandardOutput = true; psi.RedirectStandardError = true;
                 psi.EnvironmentVariables["VICERPF_NAMES"] = Path.Combine(p, "tools", "names.txt");
                 Process pr = Process.Start(psi);
                 pr.OutputDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) Log(e.Data); };
                 pr.ErrorDataReceived += delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) Log(e.Data); };
-                pr.BeginOutputReadLine(); pr.BeginErrorReadLine(); pr.WaitForExit();
+                pr.BeginOutputReadLine(); pr.BeginErrorReadLine();
+                bool buildDone = false; string od1 = outd;
+                Thread mon = new Thread(delegate () { while (!buildDone) { try { double gb = DirSize(od1) / 1073741824.0; Chip("دروستکردن: " + gb.ToString("0.0") + " GB لە نزیکەی 19 GB", GOLD); } catch { } Thread.Sleep(3000); } });
+                mon.IsBackground = true; mon.Start();
+                pr.WaitForExit(); buildDone = true;
+                Chip("پشکنین و گۆڕینی فایلەکان...", GOLD);
                 string nd = Path.Combine(outd, "data.rpf"), ns = Path.Combine(outd, "pack", "story000", "story000.rpf");
                 if (pr.ExitCode != 0 || !File.Exists(nd)) throw new Exception("بنیاتنانی شکستی هێنا. هیچ شتێک لە یاریەکە نەگۆڕدرا.");
                 long od0 = Sz(data), os0 = Sz(story);
@@ -669,6 +697,7 @@ class Setup : Form
             }
         }
         try { if (Directory.Exists(temp)) Directory.Delete(temp, true); } catch { }
+        CleanBuild();
         Log("تەواو بوو.");
     }
 }
