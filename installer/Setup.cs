@@ -71,6 +71,27 @@ class Setup : Form
         return best;
     }
 
+    // Lite build: the EXE carries no payload, so the translation is downloaded once from the update host and cached.
+    void DownloadPayload(string zip)
+    {
+        Chip("دابەزاندنی وەرگێڕانەکە (نزیکەی 31 MB)...", GOLD); Log("دابەزاندنی فایلەکان...");
+        FetchPayload(zip);
+        Chip("دامەزراندن بەردەوامە...", GOLD);
+    }
+
+    static void FetchPayload(string zip)
+    {
+        if (UpdateUrl.Length == 0) throw new Exception("فایلەکانی وەرگێڕان لەگەڵ ئەم EXEـە نییە و ناونیشانی دابەزاندن دیاری نەکراوە.");
+        ServicePointManager.SecurityProtocol = (SecurityProtocolType)3072;
+        WebClient wc = new WebClient(); wc.Encoding = System.Text.Encoding.UTF8; wc.Headers["User-Agent"] = "GTA6KurdishSetup/" + SetupVer;
+        string json = wc.DownloadString(UpdateUrl + (UpdateUrl.Contains("?") ? "&" : "?") + "t=" + DateTime.Now.Ticks);
+        string url = Field(json, "payloadUrl"), sha = Field(json, "payloadSha256"); Version pv = new Version(Field(json, "payloadVersion"));
+        string tmp = zip + ".dl"; wc.DownloadFile(url, tmp);
+        if (!string.Equals(Sha256(tmp), sha, StringComparison.OrdinalIgnoreCase)) { File.Delete(tmp); throw new Exception("فایلی دابەزێنراو دروست نییە (hash). دووبارە هەوڵ بدەرەوە."); }
+        Directory.CreateDirectory(CacheDir); File.Copy(tmp, Path.Combine(CacheDir, "payload-" + pv + ".zip"), true);
+        File.Move(tmp, zip);
+    }
+
     void CheckUpdate()
     {
         try
@@ -117,7 +138,7 @@ class Setup : Form
     }
 
     [STAThread]
-    static void Main() { LoadVersion(); Application.EnableVisualStyles(); Application.Run(new Setup()); }
+    static void Main(string[] args) { LoadVersion(); if (args.Length == 2 && args[0] == "--fetch-test") { try { FetchPayload(args[1]); Environment.Exit(0); } catch (Exception e) { File.WriteAllText(args[1] + ".err", e.Message); Environment.Exit(2); } } Application.EnableVisualStyles(); Application.Run(new Setup()); }
 
     static System.Drawing.Drawing2D.GraphicsPath RR(Rectangle r, int d)
     {
@@ -380,8 +401,12 @@ class Setup : Form
         string zip = Path.Combine(temp, "payload.zip");
         Version pv; string cached = BestPayload(out pv);
         if (cached != null) { File.Copy(cached, zip, true); Log("وەرگێڕانی نوێکراوە بەکار دێت (v" + pv + ")."); }
-        else using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
-        using (FileStream f = File.Create(zip)) s.CopyTo(f);
+        else
+        {
+            Stream es = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip");
+            if (es != null) { using (es) using (FileStream f = File.Create(zip)) es.CopyTo(f); }
+            else DownloadPayload(zip);
+        }
         Log("دەرهێنانی فایلەکان...");
         ZipFile.ExtractToDirectory(zip, Path.Combine(temp, "p"));
         File.Delete(zip);

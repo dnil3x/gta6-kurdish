@@ -7,7 +7,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 ap = argparse.ArgumentParser()
 ap.add_argument('--setup', default='1.0.0'); ap.add_argument('--payload', default='1.0.0')
 ap.add_argument('--manifest-url', default=''); ap.add_argument('--base-url', default=''); ap.add_argument('--notes', default='')
-ap.add_argument('--out', default='release')
+ap.add_argument('--out', default='release'); ap.add_argument('--lite', action='store_true', help='do not embed payload.zip in the EXE (downloaded on first run)')
 a = ap.parse_args()
 SRC = os.path.dirname(os.path.abspath(__file__)); R = os.path.dirname(SRC)
 M = os.path.expandvars(r'%LOCALAPPDATA%\VODKA\mods')
@@ -29,7 +29,7 @@ with zipfile.ZipFile('payload.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=6) 
 open('version.txt', 'w').write(f'setup={a.setup}\npayload={a.payload}\nurl={a.manifest_url}\n')
 csc = r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 cmd = [csc, '-nologo', '-codepage:65001', '-target:winexe', '-optimize+', '-win32icon:app.ico', '-out:GTA6-Kurdish-Setup.exe',
-       '-resource:payload.zip,payload.zip', '-resource:logo.png,logo.png', '-resource:egg.gif,egg.gif', '-resource:version.txt,version.txt',
+       *([] if a.lite else ['-resource:payload.zip,payload.zip']), '-resource:logo.png,logo.png', '-resource:egg.gif,egg.gif', '-resource:version.txt,version.txt',
        '-r:System.IO.Compression.FileSystem.dll', '-r:System.IO.Compression.dll', '-r:System.Windows.Forms.dll', '-r:System.Drawing.dll', 'Setup.cs']
 r = subprocess.run(cmd, capture_output=True, text=True)
 if 'error' in r.stdout.lower(): sys.exit(r.stdout)

@@ -1,8 +1,8 @@
 {
-  "setupVersion": "1.0.0",
+  "setupVersion": "1.0.1",
   "setupUrl": "https://github.com/dannielawatt-cmd/gta6-kurdish/releases/latest/download/GTA6-Kurdish-Setup.exe",
-  "setupSha256": "17d75299133d9852491dd212e736b7cb2d89924df42b693f92cf6f980fad0053",
-  "payloadVersion": "1.0.0",
+  "setupSha256": "38c86645db90be6f2325072aea81c3afa6b9bb69fedc9b8852bdf361efd4b074",
+  "payloadVersion": "1.0.1",
   "payloadUrl": "https://github.com/dannielawatt-cmd/gta6-kurdish/releases/latest/download/payload.zip",
   "payloadSha256": "97149ab0b20803ccaeeb712713db9c8e21bff99afca0119429f637658d82aec9",
   "notes": ""
