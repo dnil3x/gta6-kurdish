@@ -25,15 +25,19 @@ else:
       for root, _, fs in os.walk(R + r'\mod'):
           for f in fs: z.write(os.path.join(root, f), 'mod/' + os.path.relpath(os.path.join(root, f), R + r'\mod').replace('\\', '/'))
       z.write(R + r'\tools\vicerpf.exe', 'tools/vicerpf.exe'); z.write(R + r'\tools\names.txt', 'tools/names.txt')
-      z.write(M + r'\000-rpf-sigoff.asi', 'plugins/000-rpf-sigoff.asi'); z.write(M + r'\Kerosene.asi', 'kerosene/Kerosene.asi')
+      z.write(R + r'\gemini-work\plugin\000-rpf-sigoff.asi', 'plugins/000-rpf-sigoff.asi'); z.write(R + r'\gemini-work\plugin\000-rpf-sigoff.asi', 'plugins/000-kurdish-sigoff.dll'); z.write(M + r'\Kerosene.asi', 'kerosene/Kerosene.asi')
       for root, _, fs in os.walk(M + r'\Kerosene'):
           for f in fs: z.write(os.path.join(root, f), 'kerosene/Kerosene/' + os.path.relpath(os.path.join(root, f), M + r'\Kerosene').replace('\\', '/'))
 # 2. version resource + compile
 open('version.txt', 'w').write(f'setup={a.setup}\npayload={a.payload}\nurl={a.manifest_url}\n')
+ver = '.'.join((a.setup.split('.') + ['0', '0', '0'])[:4])
+open('AssemblyInfo.cs', 'w', encoding='utf-8').write('using System.Reflection;\n' + ''.join(f'[assembly: {k}("{v}")]\n' for k, v in [
+    ('AssemblyTitle', 'GTA VI Kurdish Language Setup'), ('AssemblyDescription', 'Installs, switches and removes the Kurdish (Sorani) translation'), ('AssemblyCompany', 'WiNLAD & DNiLX'),
+    ('AssemblyProduct', 'GTA VI Kurdish Language'), ('AssemblyCopyright', 'WiNLAD & DNiLX'), ('AssemblyVersion', ver), ('AssemblyFileVersion', ver)]))
 csc = r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 cmd = [csc, '-nologo', '-codepage:65001', '-target:winexe', '-optimize+', '-win32icon:app.ico', '-out:GTA6-Kurdish-Setup.exe',
        *([] if a.lite else ['-resource:payload.zip,payload.zip']), '-resource:logo.png,logo.png', '-resource:egg.gif,egg.gif', '-resource:version.txt,version.txt',
-       '-r:System.IO.Compression.FileSystem.dll', '-r:System.IO.Compression.dll', '-r:System.Windows.Forms.dll', '-r:System.Drawing.dll', 'Setup.cs']
+       '-r:System.IO.Compression.FileSystem.dll', '-r:System.IO.Compression.dll', '-r:System.Windows.Forms.dll', '-r:System.Drawing.dll', '-r:Microsoft.VisualBasic.dll', 'Setup.cs', 'AssemblyInfo.cs']
 r = subprocess.run(cmd, capture_output=True, text=True)
 if 'error' in r.stdout.lower(): sys.exit(r.stdout)
 # 3. release folder

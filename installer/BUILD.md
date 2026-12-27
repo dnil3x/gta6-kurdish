@@ -7,5 +7,5 @@ The payload is made from files on the maintainer's PC (the translated game table
 ```
 csc -target:winexe -win32icon:app.ico -out:GTA6-Kurdish-Setup.exe ^
     -resource:payload.zip,payload.zip -resource:logo.png,logo.png -resource:egg.gif,egg.gif -resource:version.txt,version.txt ^
-    -r:System.IO.Compression.FileSystem.dll -r:System.IO.Compression.dll -r:System.Windows.Forms.dll -r:System.Drawing.dll Setup.cs
+    -r:System.IO.Compression.FileSystem.dll -r:System.IO.Compression.dll -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:Microsoft.VisualBasic.dll Setup.cs
 ```

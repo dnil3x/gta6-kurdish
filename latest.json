@@ -1,9 +1,9 @@
 {
-  "setupVersion": "1.0.8",
+  "setupVersion": "1.1.0",
   "setupUrl": "https://github.com/dnil3x/gta6-kurdish/releases/latest/download/GTA6-Kurdish-Setup.exe",
-  "setupSha256": "92e3b647e79c8ac011d04b0acef7e3e8a5ae2b026c428830b45018cb05164d53",
-  "payloadVersion": "1.0.2",
+  "setupSha256": "4a39bff1fba6f0bbe281d1e90da041a65554bd48aa24981c2a48abc372cca047",
+  "payloadVersion": "1.0.3",
   "payloadUrl": "https://github.com/dnil3x/gta6-kurdish/releases/latest/download/payload.zip",
-  "payloadSha256": "97149ab0b20803ccaeeb712713db9c8e21bff99afca0119429f637658d82aec9",
-  "notes": "دروستکردنی فایلی نوێ لەسەر هەمان دیسکی یاری (نەک C:)، پیشاندانی پێشکەوتن (GB)، و گواستنەوەی دەستبەجێ"
+  "payloadSha256": "c68999c8d69db7e5dc4ab9160f441e3651ed9b01fd4bc5996a49bbe3401b56bd",
+  "notes": "هەڵبژاردنی فۆڵدەری یاری و لانچەر بە دەستی خۆت، گۆڕینی خێرای زمان لە نێوان کوردی و ئینگلیزی، لابردنی سەلامەت، و پلاگینی نوێ دژی هەڵەی 0x80000003"
 }
