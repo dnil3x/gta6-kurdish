@@ -8,8 +8,8 @@ Get `GTA6-Kurdish-Setup.exe` from the [latest release](../../releases/latest). T
 Windows SmartScreen may warn about an unsigned app: check the SHA-256 in `latest.json` if you want to verify the download.
 
 ## Use
-1. Close the game and VODKA / Ignition.
-2. Run `GTA6-Kurdish-Setup.exe`. Choose the game folder (`game_scarlett_master.exe`, `data.rpf`) and the launcher folder (VODKA or Ignition) yourself.
+1. Close the game and the launcher (VODKA, Tequila or Ignition).
+2. Run `GTA6-Kurdish-Setup.exe`. Choose the game folder (`game_scarlett_master.exe`, `data.rpf`) and the launcher folder (VODKA, Tequila or Ignition) yourself.
 3. Tick what you want (Kurdish text, mod menu) and press Install. Tick and press Remove to uninstall: only files that this installer put there are removed.
    The switch button changes between Kurdish and English without reinstalling.
 4. Start the game with the language set to **English**: the text shows in Kurdish.

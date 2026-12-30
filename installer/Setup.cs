@@ -96,10 +96,40 @@ class Setup : Form
     // Xbox 1.0.2.1 (exe SHA-256 e95020b2...): the pristine release archives, and the maintainer's copy that an earlier tool had already modified.
     static bool KnownOk(long d, long s2) { return (d == 481544304L && s2 == 20022508672L) || (d == 483953056L && s2 == 20035337968L); }
 
+    // A copy that was cut off keeps its full size on disk but ends in zeros, so the header, the end and samples of the content are read too.
+    static bool Intact(string f)
+    {
+        try
+        {
+            using (FileStream h = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                byte[] b = new byte[4096]; if (h.Length < 1048576 || h.Read(b, 0, 4) != 4 || b[0] != 0x39 || b[1] != 0x46 || b[2] != 0x50 || b[3] != 0x52) return false;
+                h.Position = h.Length - b.Length; if (Blank(h, b)) return false;
+                int zero = 0; for (int i = 1; i < 100; i++) { h.Position = h.Length / 100 * i; if (Blank(h, b)) zero++; }
+                return zero <= 20;
+            }
+        }
+        catch { return false; }
+    }
+
+    static bool Blank(FileStream h, byte[] b)
+    {
+        int n = 0, r; while (n < b.Length && (r = h.Read(b, n, b.Length - n)) > 0) n += r;
+        for (int i = 0; i < n; i++) if (b[i] != 0) return false;
+        return true;
+    }
+
+    // The untouched release: known sizes and readable content. Nothing is ever deleted unless such a pair stays in the game folder.
+    static bool GoodPair(string data, string story) { return KnownOk(Sz(data), Sz(story)) && Intact(data) && Intact(story); }
+
+    static void FlushFile(string f) { using (FileStream h = new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.Read)) h.Flush(true); }
+
+    static void Recycle(string f) { Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(f, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin); }
+
     static long Sz(string p) { try { return File.Exists(p) ? new FileInfo(p).Length : -1; } catch { return -1; } }
     static string Mb(long b) { return b < 0 ? "missing" : b.ToString("N0") + " bytes (" + (b / 1048576.0).ToString("0.0") + " MB)"; }
 
-    class GameProbe { public long cd, cs, od, os, md = -1, ms = -1, omd = -1, oms = -1; public bool broken, stale, mod, marker; public char dm, sm; }
+    class GameProbe { public long cd, cs, od, os, md = -1, ms = -1, omd = -1, oms = -1; public bool broken, stale, half, mod, marker; public char dm, sm; }
 
     // State of one archive. While Kurdish is active the English file is kept as X.original; while English is active the Kurdish file is kept as X.ku.
     // K = Kurdish active, E = English active, X = a switch was interrupted, R = only X.original is left, N = nothing of ours, M = missing
@@ -133,10 +163,38 @@ class Setup : Form
         g.mod = k || e || (Switchable(g.dm) && Switchable(g.sm));
         g.broken = !g.mod && (d0 >= 0) != (s0 >= 0);
         // the game was updated or replaced after our install
-        if (k) g.stale = g.md >= 0 && (g.cd != g.md || g.cs != g.ms);
+        // (a file with the size of its .original is a copy of it that an older setup may have left unfinished: the .original is the good one)
+        if (k && g.md >= 0)
+        {
+            g.stale = (g.cd != g.md && g.cd != d0) || (g.cs != g.ms && g.cs != s0);
+            g.half = !g.stale && (g.cd != g.md || g.cs != g.ms);
+        }
         else if (e) g.stale = g.omd >= 0 && (g.cd != g.omd || g.cs != g.oms);
         g.od = (!g.stale && d0 >= 0) ? d0 : g.cd; g.os = (!g.stale && s0 >= 0) ? s0 : g.cs;
         return g;
+    }
+
+    // An install or removal that stopped half way: the untouched files are still there, one as X.original and one in place.
+    // They are recognised by the exact sizes of the known release, so nothing is guessed.
+    static bool CanRepair(string game)
+    {
+        GameProbe g = Probe(game); if (!g.broken && g.dm != 'R' && g.sm != 'R') return false;
+        string d = DataOf(game), t = StoryOf(game);
+        return GoodPair(File.Exists(d + ".original") ? d + ".original" : d, File.Exists(t + ".original") ? t + ".original" : t);
+    }
+
+    static void Repair(string game)
+    {
+        if (!CanRepair(game)) return;
+        foreach (string f in new string[] { DataOf(game), StoryOf(game) })
+        {
+            if (!File.Exists(f + ".original")) continue;
+            // the changed file is only dropped after the untouched one is back in place
+            string aside = f + ".ku"; if (File.Exists(aside)) File.Delete(aside);
+            if (File.Exists(f)) File.Move(f, aside);
+            try { File.Move(f + ".original", f); } catch { if (File.Exists(aside) && !File.Exists(f)) File.Move(aside, f); throw; }
+        }
+        if (GoodPair(DataOf(game), StoryOf(game))) { DropParked(DataOf(game), StoryOf(game)); File.Delete(DataOf(game) + ".kurdish"); }
     }
 
     static bool Switchable(char c) { return c == 'K' || c == 'E' || c == 'X'; }
@@ -161,7 +219,10 @@ class Setup : Form
         GameProbe g = Probe(game); string data = DataOf(game), story = StoryOf(game);
         if (!g.mod) throw new Exception("مۆدەکەمان لەم فۆڵدەرەدا دانەمەزراوە.");
         if (g.stale) throw new Exception("فایلەکانی یاری دوای دامەزراندن گۆڕاون (نوێکردنەوە). «دووبارە دامەزراندنەوە» بکە.");
-        bool wasK = g.dm == 'K' && g.sm == 'K';
+        if (!kurdish && !(Intact(g.dm == 'E' ? data : data + ".original") && Intact(g.sm == 'E' ? story : story + ".original"))) throw new Exception("فایلە ڕەسەنەکان ناتەواون. هیچ شتێک نەگۆڕدرا.");
+        if (kurdish && g.md >= 0 && ((g.dm != 'K' && Sz(data + ".ku") != g.md) || (g.sm != 'K' && Sz(story + ".ku") != g.ms))) throw new Exception("فایلە کوردییەکان تەواو نین. «دووبارە دامەزراندنەوە» بکە.");
+        if (kurdish && !(Intact(g.dm == 'K' ? data : data + ".ku") && Intact(g.sm == 'K' ? story : story + ".ku"))) throw new Exception("فایلە کوردییەکان تەواو نین. «دووبارە دامەزراندنەوە» بکە.");
+        bool wasK = !g.half && g.dm == 'K' && g.sm == 'K';
         if (wasK) File.WriteAllText(data + ".kurdish", g.cd + " " + g.cs + " " + Sz(data + ".original") + " " + Sz(story + ".original"));
         try { if (kurdish) { ToKurdish(data); ToKurdish(story); } else { ToEnglish(data); ToEnglish(story); } }
         catch
@@ -232,17 +293,36 @@ class Setup : Form
     // Copies one file and records it. A file that is not ours is kept as X.before-kurdish and comes back on removal.
     static void PutFile(string src, string plug, string rel, bool ours, Dictionary<string, string> list)
     {
-        string dst = Path.Combine(plug, rel), h = Sha256(src);
-        if (File.Exists(dst) && !ours && !list.ContainsKey(rel) && !string.Equals(Sha256(dst), h, StringComparison.OrdinalIgnoreCase)) { if (!File.Exists(dst + Backup)) File.Move(dst, dst + Backup); }
+        string dst = Path.Combine(plug, rel), h = Sha256(src), was;
+        if (File.Exists(dst) && !IsSame(dst, h))
+        {
+            bool listed = list.TryGetValue(rel, out was);
+            if (!ours && !listed) { string keep = dst + Backup; for (int n = 2; File.Exists(keep); n++) keep = dst + Backup + n; File.Move(dst, keep); }
+            else if (!IsSig(rel) && !(listed && IsSame(dst, was)))
+            {
+                // changed after our install (settings, or a newer version from the menu's own updater): the user's file stays
+                if (listed || rel.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)) { if (!listed) { list[rel] = h; WriteList(plug, list); } return; }
+                Recycle(dst);
+            }
+        }
         list[rel] = h; WriteList(plug, list);
         Directory.CreateDirectory(Path.GetDirectoryName(dst)); File.Copy(src, dst, true);
     }
 
+    static bool IsSame(string f, string sha) { return string.Equals(Sha256(f), sha, StringComparison.OrdinalIgnoreCase); }
+
     static void DropFile(string plug, string rel, Dictionary<string, string> list)
     {
-        string f = Path.Combine(plug, rel); if (File.Exists(f)) File.Delete(f);
-        if (File.Exists(f + Backup)) File.Move(f + Backup, f);
+        string f = Path.Combine(plug, rel), was;
+        if (File.Exists(f)) { if (IsSig(rel) || (list.TryGetValue(rel, out was) && IsSame(f, was))) File.Delete(f); else Recycle(f); }
+        if (File.Exists(f + Backup) && !File.Exists(f)) File.Move(f + Backup, f);
         list.Remove(rel); WriteList(plug, list);
+    }
+
+    // VODKA switches a mod off by renaming it to X.disabled, Tequila by moving it to disabled/X. Only our own copies are deleted.
+    static void DropSwitchedOff(string plug)
+    {
+        foreach (string n in new string[] { SigName, SigDll }) foreach (string f in new string[] { n + ".disabled", "disabled\\" + n }) if (OwnsSig(plug, f)) File.Delete(Path.Combine(plug, f));
     }
 
     static void InstallSig(string src, string plug)
@@ -250,19 +330,41 @@ class Setup : Form
         string asi = Path.Combine(src, SigName), dll = Path.Combine(src, SigDll); if (!File.Exists(dll)) dll = asi;   // older packages carry one file
         Dictionary<string, string> list = ReadList(plug);
         PutFile(asi, plug, SigName, OwnsSig(plug, SigName), list); PutFile(dll, plug, SigDll, OwnsSig(plug, SigDll), list);
+        DropSwitchedOff(plug);
     }
 
-    // Reads VODKA's own settings (read-only) for the two things that keep a correctly installed plugin from loading.
+    // Reads VODKA's own settings (read-only).
+    static string VodkaSetting(string key)
+    {
+        try
+        {
+            string cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "app.skuza.vodka", "launcher-config.json");
+            return File.Exists(cfg) ? Field(File.ReadAllText(cfg), key).Replace("\\\\", "\\") : "";
+        }
+        catch { return ""; }
+    }
+
+    // The plugin folder of the VODKA that is really used to start the game, when it is not the chosen one.
+    static string OtherVodka(string plug)
+    {
+        try
+        {
+            string exe = VodkaSetting("larpExe"); if (exe.Length == 0 || !File.Exists(exe) || !plug.EndsWith("mods", StringComparison.OrdinalIgnoreCase) || !IsVodka(Path.GetDirectoryName(plug))) return null;
+            string q = NormPlug(Path.GetDirectoryName(exe)); return q == null || string.Equals(q.TrimEnd('\\'), plug.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ? null : q;
+        }
+        catch { return null; }
+    }
+
     static string LauncherNote(string plug)
     {
         try
         {
             string cfg = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "app.skuza.vodka", "launcher-config.json");
-            if (plug.Length == 0 || !plug.EndsWith("mods", StringComparison.OrdinalIgnoreCase) || !File.Exists(cfg)) return "";
-            string j = File.ReadAllText(cfg), root = Path.GetDirectoryName(plug), r = "";
+            if (plug.Length == 0 || !plug.EndsWith("mods", StringComparison.OrdinalIgnoreCase)) return "";
+            if (File.Exists(Path.Combine(plug, "all-off.txt"))) return "هەموو مۆدەکان لە Tequila دا کوژاونەتەوە. لە بەشی Mods چالاکیان بکە، ئەگەرنا یاری بە فایلی کوردی ناکرێتەوە.";
+            if (!IsVodka(Path.GetDirectoryName(plug)) || !File.Exists(cfg)) return "";
+            string j = File.ReadAllText(cfg), r = "";
             if (Regex.IsMatch(j, "\"disableNativeMods\"\\s*:\\s*true")) r += "لە VODKA دا Native mods کوژاوەتەوە. لە بەشی Mods چالاکی بکە، ئەگەرنا یاری بە فایلی کوردی ناکرێتەوە.\r\n";
-            string exe = Field(j, "larpExe").Replace("\\\\", "\\");
-            if (exe.Length > 0 && File.Exists(exe) && !string.Equals(Path.GetDirectoryName(exe).TrimEnd('\\'), root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) r += "VODKA ی ڕێکخراو لە فۆڵدەرێکی ترە: " + Path.GetDirectoryName(exe) + "\r\nئەگەر لەوێوە یاری دەکەیتەوە، ئەو فۆڵدەرە وەک لانچەر هەڵبژێرە.\r\n";
             return r.TrimEnd();
         }
         catch { return ""; }
@@ -324,14 +426,14 @@ class Setup : Form
         return miss.Count == 0 ? null : string.Join("\r\n", miss.ToArray());
     }
 
-    // Accepts the launcher folder or its plugin folder. Returns the plugin folder, or null when this is not VODKA or Ignition.
+    // Accepts the launcher folder or its plugin folder. Returns the plugin folder, or null when this is not VODKA, Tequila or Ignition.
     static string NormPlug(string d)
     {
         try
         {
             string r = d.TrimEnd('\\'), up = Path.GetDirectoryName(r), up2 = up != null ? Path.GetDirectoryName(up) : null;
-            if (IsVodka(d)) return Path.Combine(d, "mods");
-            if (up != null && Path.GetFileName(r).Equals("mods", StringComparison.OrdinalIgnoreCase) && IsVodka(up)) return r;
+            if (IsVodka(d) || IsTequila(d)) return Path.Combine(d, "mods");
+            if (up != null && Path.GetFileName(r).Equals("mods", StringComparison.OrdinalIgnoreCase) && (IsVodka(up) || IsTequila(up))) return r;
             string ig = Path.Combine(d, "bin", "plugins");
             if (File.Exists(Path.Combine(d, "Ignition.exe")) && Directory.Exists(ig)) return ig;
             if (up2 != null && r.EndsWith("bin\\plugins", StringComparison.OrdinalIgnoreCase) && File.Exists(Path.Combine(up2, "Ignition.exe"))) return r;
@@ -340,6 +442,7 @@ class Setup : Form
         return null;
     }
 
+    static bool IsTequila(string d) { return File.Exists(Path.Combine(d, "tequila.exe")) || File.Exists(Path.Combine(d, "tequila-launcher.exe")); }
     static bool IsVodka(string d) { return File.Exists(Path.Combine(d, "vodka.exe")) || File.Exists(Path.Combine(d, "vodka-launcher.exe")); }
 
     // Remembers the user's own choice; it is checked again on every start.
@@ -419,13 +522,13 @@ class Setup : Form
             sb.AppendLine("Kurdish text installed: " + (mod ? (gp.marker ? "yes" : "backup files exist, but without our marker (old install or another mod)") : "no"));
             if (mod) sb.AppendLine("Active language: " + (gp.dm == 'K' && gp.sm == 'K' ? "Kurdish" : gp.dm == 'E' && gp.sm == 'E' ? "English" : "MIXED (a switch was interrupted, press the switch button)"));
             if (mod && (d < 100000000L || s2 < 10000000000L)) sb.AppendLine("PROBLEM: the built archive looks truncated. Press Remove, then Install again with 22 GB free.");
-            if (gp.broken) sb.AppendLine("PROBLEM: only one .original exists. Press Remove, then Install again.");
+            if (gp.broken) sb.AppendLine("PROBLEM: only one .original exists. " + (CanRepair(g) ? "Press Install: Setup can repair this by itself." : "Copy data.rpf and story000.rpf again from the original game copy."));
             try { string par = Path.GetDirectoryName(g.TrimEnd('\\')); string lb = par != null ? Path.Combine(par, "GTA6KU-build") : null; if (lb != null && Directory.Exists(lb)) sb.AppendLine("NOTE: an unfinished build folder exists: " + lb + " (" + (DirSize(lb) / 1073741824L) + " GB). It is safe to delete."); } catch { }
             try { sb.AppendLine("Free space on game drive: " + (new DriveInfo(Path.GetPathRoot(g)).AvailableFreeSpace / 1073741824L) + " GB"); } catch { }
         }
         if (p.Length > 0)
         {
-            if (!p.EndsWith("mods", StringComparison.OrdinalIgnoreCase) && !p.EndsWith("plugins", StringComparison.OrdinalIgnoreCase)) sb.AppendLine("PROBLEM: the plugins folder looks wrong. It must be VODKA\\mods or Ignition\\bin\\plugins.");
+            if (!p.EndsWith("mods", StringComparison.OrdinalIgnoreCase) && !p.EndsWith("plugins", StringComparison.OrdinalIgnoreCase)) sb.AppendLine("PROBLEM: the plugins folder looks wrong. It must be VODKA\\mods, Tequila\\mods or Ignition\\bin\\plugins.");
             foreach (string sn in new string[] { SigDll, SigName })
             {
                 string sg = Path.Combine(p, sn), lg = Path.ChangeExtension(sg, ".log");
@@ -435,6 +538,7 @@ class Setup : Form
             }
             if (p.EndsWith("mods", StringComparison.OrdinalIgnoreCase)) sb.AppendLine("ViceHook.dll: " + (File.Exists(Path.Combine(p, "ViceHook.dll")) ? "present" : "not installed (not required for the Kurdish text)"));
             string ln = LauncherNote(p); if (ln.Length > 0) sb.AppendLine("LAUNCHER: " + ln);
+            string ov = OtherVodka(p); if (ov != null) sb.AppendLine("PROBLEM: VODKA starts the game from another folder, whose plugin folder is: " + ov);
             try { string cl = Path.Combine(Path.GetDirectoryName(p), "CHANGELOG.md"); if (File.Exists(cl)) foreach (string l in File.ReadLines(cl)) if (l.StartsWith("## ")) { sb.AppendLine("VODKA: " + l.Substring(3).Split('-')[0].Trim()); break; } } catch { }
         }
         return sb.ToString();
@@ -540,7 +644,9 @@ class Setup : Form
     // Windows allows renaming a running EXE, so no helper script is needed. The .old copy is deleted on the next start.
     void SelfUpdate(WebClient wc, string url, string sha)
     {
+        while (busy) Thread.Sleep(500);   // never replace the program while it is changing files
         Chip("دامەزرێنەری نوێ دادەگیرێت...", GOLD);
+        Invoke(new Action(delegate { SetBusy(true); }));
         string cur = Application.ExecutablePath, old = cur + ".old", nw = Path.Combine(CacheDir, "setup.tmp");
         try
         {
@@ -549,10 +655,9 @@ class Setup : Form
             if (File.Exists(old)) File.Delete(old);
             File.Move(cur, old);
             try { File.Copy(nw, cur); } catch { if (File.Exists(cur)) File.Delete(cur); File.Move(old, cur); throw; }
-            Process.Start(cur);
-            BeginInvoke(new Action(delegate { Application.Exit(); }));
+            BeginInvoke(new Action(delegate { SetBusy(false); try { if (single != null) single.ReleaseMutex(); } catch { } Process.Start(cur); Application.Exit(); }));
         }
-        catch { BeginInvoke(new Action(delegate { RefreshState(); })); throw; }
+        catch { BeginInvoke(new Action(delegate { SetBusy(false); RefreshState(); })); throw; }
         finally { try { File.Delete(nw); } catch { } }
     }
 
@@ -563,7 +668,7 @@ class Setup : Form
     }
 
     [STAThread]
-    static void Main(string[] args) { LoadVersion(); if (args.Length == 3 && args[0] == "--compat") { Setup sx = new Setup(); File.WriteAllText(args[2], sx.CompatReport(args[1])); Environment.Exit(0); } if (args.Length == 3 && args[0] == "--report") { Setup sr = new Setup(); sr.gamePath = args[1]; File.WriteAllText(args[2], sr.Diagnose()); Environment.Exit(0); } if (args.Length == 3 && args[0] == "--probe") { GameProbe q = Probe(args[1]); File.WriteAllText(args[2], q.cd + " " + q.cs + " od=" + q.od + " os=" + q.os + " md=" + q.md + " ms=" + q.ms + " broken=" + q.broken + " stale=" + q.stale + " mod=" + q.mod + " plug=" + NormPlug(args[1])); Environment.Exit(0); } if (args.Length == 2 && args[0] == "--fetch-test") { try { FetchPayload(args[1]); Environment.Exit(0); } catch (Exception e) { File.WriteAllText(args[1] + ".err", e.Message); Environment.Exit(2); } } Application.EnableVisualStyles(); Application.Run(new Setup()); }
+    static void Main(string[] args) { LoadVersion(); if (args.Length == 3 && args[0] == "--compat") { Setup sx = new Setup(); File.WriteAllText(args[2], sx.CompatReport(args[1])); Environment.Exit(0); } if (args.Length == 3 && args[0] == "--report") { Setup sr = new Setup(); sr.gamePath = args[1]; File.WriteAllText(args[2], sr.Diagnose()); Environment.Exit(0); } if (args.Length == 3 && args[0] == "--probe") { GameProbe q = Probe(args[1]); File.WriteAllText(args[2], q.cd + " " + q.cs + " od=" + q.od + " os=" + q.os + " md=" + q.md + " ms=" + q.ms + " broken=" + q.broken + " stale=" + q.stale + " mod=" + q.mod + " plug=" + NormPlug(args[1])); Environment.Exit(0); } if (args.Length == 2 && args[0] == "--fetch-test") { try { FetchPayload(args[1]); Environment.Exit(0); } catch (Exception e) { File.WriteAllText(args[1] + ".err", e.Message); Environment.Exit(2); } } Application.EnableVisualStyles(); if (!OnlyOne()) { MessageBox.Show("دامەزرێنەرەکە پێشتر کراوەیە.", "GTA VI"); return; } Application.Run(new Setup()); }
 
     static System.Drawing.Drawing2D.GraphicsPath RR(Rectangle r, int d)
     {
@@ -620,7 +725,21 @@ class Setup : Form
         bGame = PickBtn(306); bGame.Click += delegate { PickGame(); }; bPlug = PickBtn(338); bPlug.Click += delegate { PickLauncher(); };
         Label lbDiag = new Label(); lbDiag.Text = "پشکنین (بۆ ڕاپۆرتی کێشە)"; lbDiag.Left = 40; lbDiag.Top = 636; lbDiag.Width = 460; lbDiag.Height = 24; lbDiag.ForeColor = MUTED; lbDiag.Font = new Font("Segoe UI", 9.5f, FontStyle.Bold); lbDiag.TextAlign = ContentAlignment.MiddleCenter; lbDiag.Cursor = Cursors.Hand; Controls.Add(lbDiag);
         lbDiag.Click += delegate { ShowReport(); }; lbDiag.MouseEnter += delegate { lbDiag.ForeColor = CORAL; }; lbDiag.MouseLeave += delegate { lbDiag.ForeColor = MUTED; };
-        Shown += delegate { tm.Interval = 25; tm.Tick += delegate { pos += 7; if (busy) bar.Invalidate(); }; tm.Start(); LoadPaths(); RefreshState(); Thread th = new Thread(DropOldExe); th.IsBackground = true; th.Start(); Thread uth = new Thread(CheckUpdate); uth.IsBackground = true; uth.Start(); };
+        Shown += delegate { tm.Interval = 25; tm.Tick += delegate { pos += 7; if (busy) bar.Invalidate(); }; tm.Start(); LoadPaths(); RefreshState(); AutoPlugin(); Thread th = new Thread(DropOldExe); th.IsBackground = true; th.Start(); Thread uth = new Thread(CheckUpdate); uth.IsBackground = true; uth.Start(); };
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (busy && e.CloseReason != CloseReason.WindowsShutDown) { e.Cancel = true; Info("کارەکە هێشتا تەواو نەبووە. بۆ پاراستنی فایلەکانی یاری، چاوەڕێ بکە تا تەواو دەبێت."); }
+        base.OnFormClosing(e);
+    }
+
+    static Mutex single;
+    static bool OnlyOne()
+    {
+        try { single = new Mutex(false, "GTA6KurdishSetup"); return single.WaitOne(8000); }   // after a self-update the old window needs a moment to close
+        catch (AbandonedMutexException) { return true; }
+        catch { return true; }
     }
 
     PopBtn PickBtn(int y)
@@ -681,7 +800,7 @@ class Setup : Form
         GameProbe g = gamePath.Length > 0 ? Probe(gamePath) : new GameProbe();
         bool sg = SigReady(plugPath), en = g.dm == 'E' && g.sm == 'E', ku = g.dm == 'K' && g.sm == 'K';
         rowState[0] = !g.mod ? 0 : (sg && g.marker && !g.stale) ? 2 : 1;
-        rowText[0] = !g.mod ? "دانەمەزراوە" : !g.marker ? "دڵنیا نەکراوەتەوە" : g.stale ? "یاری نوێ کراوەتەوە" : en ? "ئێستا: ئینگلیزی" : !ku ? "گۆڕین تەواو نەبووە" : sg ? "ئێستا: کوردی" : OwnsSig(plugPath) ? "پلاگین کۆنە" : "پلاگین نییە";
+        rowText[0] = !g.mod ? "دانەمەزراوە" : !g.marker ? "دڵنیا نەکراوەتەوە" : g.stale ? "فایلەکانی یاری گۆڕاون" : g.half ? "دامەزراندن تەواو نەبووە" : en ? "ئێستا: ئینگلیزی" : !ku ? "گۆڕین تەواو نەبووە" : sg ? "ئێستا: کوردی" : OwnsSig(plugPath) ? "پلاگین کۆنە" : "پلاگین نییە";
         bool km = plugPath.Length > 0 && File.Exists(Path.Combine(plugPath, MenuName)), mine = km && OwnsMenu(plugPath);
         rowState[1] = mine ? 2 : km ? 1 : 0; rowText[1] = mine ? "دامەزراوە" : km ? "هی ئێمە نییە" : "دانەمەزراوە";
         bMain.Text = gamePath.Length > 0 && plugPath.Length > 0 && PluginOnly(gamePath, plugPath) ? "نوێکردنەوەی پلاگین (خێرا)" : g.mod ? "دووبارە دامەزراندنەوە" : "دامەزراندن";
@@ -699,22 +818,31 @@ class Setup : Form
         using (FolderBrowserDialog d = new FolderBrowserDialog()) { d.Description = text; d.ShowNewFolderButton = false; if (start.Length > 0) d.SelectedPath = start; return d.ShowDialog() == DialogResult.OK ? d.SelectedPath : null; }
     }
 
+    static string VodkaDir() { try { string e = VodkaSetting("larpExe"); return File.Exists(e) ? Path.GetDirectoryName(e) : ""; } catch { return ""; } }
+
+    // Kurdish files without a working plugin stop the game (0x80000003), so this is repaired as soon as both folders are known.
+    void AutoPlugin()
+    {
+        if (busy || gamePath.Length == 0 || plugPath.Length == 0 || GameProblem(gamePath) != null || RunningGame() != null || !PluginOnly(gamePath, plugPath)) return;
+        Go(true, true, false, null);
+    }
+
     void PickGame()
     {
         if (busy) return;
-        string d = PickFolder("فۆڵدەری یاریەکە هەڵبژێرە (ئەو فۆڵدەرەی game_scarlett_master.exe و data.rpf ی تێدایە)", gamePath); if (d == null) return;
+        string d = PickFolder("فۆڵدەری یاریەکە هەڵبژێرە (ئەو فۆڵدەرەی game_scarlett_master.exe و data.rpf ی تێدایە)", gamePath.Length > 0 ? gamePath : VodkaSetting("gameDir")); if (d == null) return;
         string miss = GameProblem(d);
         if (miss != null) { Info("ئەم فۆڵدەرە فۆڵدەری یاریەکە نییە. ئەمانەی تێدا نییە:\r\n" + miss); return; }
-        gamePath = d; SavePaths(); RefreshState();
+        gamePath = d; SavePaths(); RefreshState(); AutoPlugin();
     }
 
     void PickLauncher()
     {
         if (busy) return;
-        string d = PickFolder("فۆڵدەری لانچەر هەڵبژێرە: VODKA (ئەو فۆڵدەرەی vodka.exe ی تێدایە) یان Ignition (Ignition.exe)", plugPath); if (d == null) return;
+        string d = PickFolder("فۆڵدەری لانچەر هەڵبژێرە: VODKA (vodka.exe)، Tequila (tequila.exe) یان Ignition (Ignition.exe)", plugPath.Length > 0 ? plugPath : VodkaDir()); if (d == null) return;
         string q = NormPlug(d);
-        if (q == null) { Info("ئەم فۆڵدەرە VODKA یان Ignition نییە.\r\nپێویستە vodka.exe ی تێدابێت، یان Ignition.exe لەگەڵ bin\\plugins."); return; }
-        plugPath = q; SavePaths(); RefreshState();
+        if (q == null) { Info("ئەم فۆڵدەرە VODKA یان Tequila یان Ignition نییە.\r\nپێویستە vodka.exe یان tequila.exe ی تێدابێت، یان Ignition.exe لەگەڵ bin\\plugins."); return; }
+        plugPath = q; SavePaths(); RefreshState(); AutoPlugin();
     }
 
     // Folders can change while the window is open, so they are checked again before every action.
@@ -722,9 +850,9 @@ class Setup : Form
     {
         if (busy) return false;
         if (gamePath.Length == 0 || GameProblem(gamePath) != null) { Info("سەرەتا فۆڵدەری دروستی یاری هەڵبژێرە."); return false; }
-        if (plugPath.Length == 0 || NormPlug(plugPath) == null) { Info("سەرەتا فۆڵدەری دروستی لانچەر (VODKA یان Ignition) هەڵبژێرە."); return false; }
+        if (plugPath.Length == 0 || NormPlug(plugPath) == null) { Info("سەرەتا فۆڵدەری دروستی لانچەر (VODKA، Tequila یان Ignition) هەڵبژێرە."); return false; }
         string run = RunningGame();
-        if (run != null) { Info("ئەمە کراوەیە: " + run + "\r\nیاریەکە و VODKA/Ignition دابخە و دووبارە هەوڵ بدەرەوە."); return false; }
+        if (run != null) { Info("ئەمە کراوەیە: " + run + "\r\nیاریەکە و لانچەرەکە دابخە و دووبارە هەوڵ بدەرەوە."); return false; }
         return true;
     }
 
@@ -756,7 +884,7 @@ class Setup : Form
             if (!ours || !g.mod) { NotOurs(gamePath); return; }
             // an interrupted switch is always completed towards the original English files
             bool kurdish = g.dm == 'E' && g.sm == 'E';
-            if (kurdish && !OwnsSig(plugPath)) { Info("پلاگینی " + SigName + " لەم لانچەرەدا نییە، بۆیە یاری بە فایلی کوردی ناکرێتەوە.\r\n«دووبارە دامەزراندنەوە» بکە یان لانچەری دروست هەڵبژێرە."); return; }
+if (kurdish && !SigReady(plugPath)) { Go(true, true, false, delegate { SwitchClick(); }); return; }
             try { SwitchLanguage(gamePath, kurdish); done = true; bar.Invalidate(); Log(kurdish ? "زمان گۆڕدرا بۆ کوردی." : "زمان گۆڕدرا بۆ ئینگلیزی."); RefreshState(); }
             catch (Exception e) { RefreshState(); Info("گۆڕینی زمان سەرکەوتوو نەبوو:\r\n" + e.Message); }
         });
@@ -770,13 +898,18 @@ class Setup : Form
         if (text)
         {
             GameProbe gp = Probe(gamePath);
+            if (CanRepair(gamePath))
+            {
+                if (Ask(this, "چاککردنەوە", "کارێکی پێشوو لە ناوەڕاستدا وەستاوە. فایلە ڕەسەنەکانی یاری هێشتا ماون و ئینستالەر دەتوانێت خۆی بیانگەڕێنێتەوە، پاشان دامەزراندن بەردەوام دەبێت.\r\nبەردەوام دەبیت؟", "بەڵێ، چاکی بکەوە", "نەخێر")) Go(true, text, menu, null);
+                return;
+            }
             if (gp.broken || gp.dm == 'R' || gp.sm == 'R') { Info("یاریەکەت لە دۆخێکی تێکچوودایە: تەنها یەکێک لە فایلە ڕەسەنەکان (`.original`) ماوە.\r\nبەبێ ئەوەی هیچ شتێک بگۆڕدرێت، پێویستە فایلی data.rpf و story000.rpf لە سەرچاوەی ڕەسەنی یاریەکەت دووبارە کۆپی بکەیتەوە، دواتر دووبارە هەوڵ بدەرەوە."); return; }
             if (gp.dm == 'X' || gp.sm == 'X' || gp.dm != gp.sm) { Info("گۆڕینی زمان لە پێشوودا تەواو نەبووە. سەرەتا دوگمەی «گۆڕینی زمان» دابگرە."); return; }
             if (!KnownOk(gp.od, gp.os))
             { Info("ئەم وەرگێڕانە تەنها بۆ یاریی Xbox 1.0.2.1 دروست کراوە و یاریەکەی تۆ وەشانێکی تر یان کۆپییەکی تایبەتە (Recomp و هاوشێوەکانی).\r\ndata.rpf: " + gp.od.ToString("N0") + "  |  story000.rpf: " + gp.os.ToString("N0") + "\r\nبۆ پاراستنی یاریەکەت، هیچ شتێک دانامەزرێت."); return; }
             if (gp.mod && !gp.marker && !Ask(this, "ئاگاداری", "لەم یاریەدا فایلی `.original` هەیە بەڵام نیشانەی مۆدی ئێمەی لەگەڵ نییە. ڕەنگە مۆدێکی تر داینابێت.\r\nئەگەر بەردەوام بیت، گۆڕانکارییەکانی ئەو مۆدە لە data.rpf و story000.rpf لادەبرێن.\r\nبەردەوام دەبیت؟", "بەڵێ، بەردەوام بە", "نەخێر")) return;
         }
-        Go(true, text, menu);
+        Go(true, text, menu, null);
     }
 
     void RemoveClick()
@@ -784,6 +917,11 @@ class Setup : Form
         if (!Ready()) return;
         bool text = cbText.Checked, menu = cbMenu.Checked;
         if (!text && !menu) { Info("لانیکەم یەک بەش دیاری بکە."); return; }
+        if (text && CanRepair(gamePath))
+        {
+            if (Ask(this, "چاککردنەوە", "کارێکی پێشوو لە ناوەڕاستدا وەستاوە. فایلە ڕەسەنەکانی یاری دەگەڕێنرێنەوە و وەرگێڕانی کوردی لادەبرێت" + (menu && OwnsMenu(plugPath) ? "، لەگەڵ مینیوی مۆد" : "") + ".\r\nبەردەوام دەبیت؟", "بەڵێ، بیگەڕێنەرەوە", "نەخێر")) Go(false, true, menu && OwnsMenu(plugPath), null);
+            return;
+        }
         if (text) ProveText(delegate (bool ours) { ConfirmRemove(ours, menu); }); else ConfirmRemove(false, menu);
     }
 
@@ -797,10 +935,10 @@ class Setup : Form
         GameProbe g = Probe(gamePath);
         if (textOurs && (g.broken || g.dm == 'R' || g.sm == 'R')) { Info("فایلە ڕەسەنەکان ناتەواون (تەنها یەکێک لە `.original`ـەکان ماوە)، بۆیە لابردن ڕاگیرا و هیچ شتێک نەگۆڕدرا.\r\ndata.rpf و story000.rpf لە کۆپیی ڕەسەنی یاریەکەت دووبارە کۆپی بکەرەوە."); return; }
         string q = "ئەمانە لادەبرێن:\r\n" + (textOurs ? "وەرگێڕانی کوردی (فایلی ڕەسەنی یاریەکە دەگەڕێتەوە)\r\n" : "") + (menuOurs ? "مینیوی مۆد (Kerosene)\r\n" : "");
-        if (textOurs && g.stale) q += "\r\nئاگاداری: فایلەکانی یاری دوای دامەزراندن گۆڕاون. فایلە نوێیەکان وەک خۆیان دەمێننەوە و پشتگیرییە کۆنەکان دەسڕدرێنەوە.\r\n";
+        if (textOurs && g.stale) q += "\r\nئاگاداری: فایلەکانی یاری دوای دامەزراندن گۆڕاون. فایلەکانی ئێستا وەک خۆیان دەمێننەوە. ئەگەر وەشانی ناسراو نەبن، پشتگیرییە کۆنەکان بە ناوی `.original-old` دەپارێزرێن.\r\n";
         if (missing.Length > 0) q += "\r\nمۆدەکەمان لێرەدا دانەمەزراوە و دەستی لێ نادرێت:\r\n" + missing;
         if (!Ask(this, "لابردن", q + "\r\nبەردەوام دەبیت؟", "بەڵێ، لایببە", "نەخێر")) return;
-        Go(false, textOurs, menuOurs);
+        Go(false, textOurs, menuOurs, null);
     }
 
     // Themed message boxes (Kurdish buttons, same look as the window).
@@ -818,7 +956,7 @@ class Setup : Form
 
     void Info(string text) { Ask(this, "GTA VI", text, "باشە", null); }
 
-    void Go(bool install, bool text, bool menu)
+    void Go(bool install, bool text, bool menu, Action after)
     {
         string game = gamePath, plug = plugPath;
         done = false; SetBusy(true); Chip(install ? "دامەزراندن بەردەوامە..." : "لابردن بەردەوامە...", GOLD);
@@ -831,7 +969,11 @@ class Setup : Form
             {
                 done = err == null; SetBusy(false); RefreshState();
                 if (err != null) { Chip("هەڵەیەک ڕوویدا", RED); Info(err); }
-                else { string note = install ? LauncherNote(plug) : ""; if (note.Length > 0) Info(note); Chip(install ? (text ? "تەواو بوو! زمانی یاری بکە بە English" : "تەواو بوو!") : "لابرا", GREEN); }
+                else if (after != null) after();
+                else { string note = install ? LauncherNote(plug) : ""; if (note.Length > 0) Info(note); Chip(install ? (text ? "تەواو بوو! زمانی یاری بکە بە English" : "تەواو بوو!") : "لابرا", GREEN);
+                    string other = install && text ? OtherVodka(plug) : null;
+                    if (other != null && !SigReady(other) && Ask(this, "ئاگاداری", "VODKA یاری لە فۆڵدەرێکی ترەوە دەکاتەوە:\r\n" + Path.GetDirectoryName(other) + "\r\nبەبێ پلاگین لەوێدا یاری بە فایلی کوردی ناکرێتەوە. لەوێش دایبنێم؟", "بەڵێ، دایبنێ", "نەخێر")) { plugPath = other; SavePaths(); RefreshState(); AutoPlugin(); }
+                }
             }));
         });
         th.IsBackground = true; th.Start();
@@ -839,7 +981,7 @@ class Setup : Form
 
     static string RunningGame()
     {
-        foreach (string n in new string[] { "vodka", "game_scarlett_master", "larp", "Ignition" })
+        foreach (string n in new string[] { "vodka", "tequila", "game_scarlett_master", "larp", "Ignition" })
             if (Process.GetProcessesByName(n).Length > 0) return n + ".exe";
         return null;
     }
@@ -867,26 +1009,42 @@ class Setup : Form
     static long DirSize(string d) { long n = 0; foreach (string f in Directory.GetFiles(d, "*", SearchOption.AllDirectories)) { try { n += new FileInfo(f).Length; } catch { } } return n; }
 
     // The new archives are built on the SAME drive as the game, so nothing is copied across drives and the C: drive is left alone.
+    static bool OurBuild(string d)
+    {
+        if ((File.GetAttributes(d) & FileAttributes.ReparsePoint) != 0) return false;
+        foreach (string e in Directory.GetFileSystemEntries(d)) { string n = Path.GetFileName(e).ToLowerInvariant(); if (n != "data.rpf" && n != "pack" && n != "t.txt") return false; }
+        return true;
+    }
+
     static string ChooseBuildDir(string game, string tempFallback)
     {
         string g = game.TrimEnd('\\');
         List<string> cands = new List<string>();
         try { string par = Path.GetDirectoryName(g); if (!string.IsNullOrEmpty(par)) cands.Add(Path.Combine(par, "GTA6KU-build")); } catch { }
-        cands.Add(Path.Combine(g, "GTA6KU-build"));
+        cands.Add(Path.Combine(g, "GTA6KU-build")); cands.Add(Path.Combine(g, "GTA6KU-build-2"));
         foreach (string c in cands)
         {
-            try { if (Directory.Exists(c)) Directory.Delete(c, true); Directory.CreateDirectory(c); File.WriteAllText(Path.Combine(c, "t.txt"), "x"); File.Delete(Path.Combine(c, "t.txt")); return c; } catch { }
+            try { if (Directory.Exists(c)) { if (!OurBuild(c)) continue; Directory.Delete(c, true); } Directory.CreateDirectory(c); File.WriteAllText(Path.Combine(c, "t.txt"), "x"); File.Delete(Path.Combine(c, "t.txt")); return c; } catch { }
         }
         return Path.Combine(tempFallback, "out");
     }
 
     void CleanBuild() { try { if (buildDirUsed != null && Directory.Exists(buildDirUsed)) Directory.Delete(buildDirUsed, true); } catch { } }
 
+    // Asks vicerpf to open a new archive and read its table of contents.
+    static bool Readable(string p, string game, string rpf)
+    {
+        ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(p, "tools", "vicerpf.exe"), "info --exe \"" + Path.Combine(game, "game_scarlett_master.exe") + "\" \"" + rpf + "\"");
+        psi.UseShellExecute = false; psi.CreateNoWindow = true; psi.RedirectStandardOutput = true;
+        psi.EnvironmentVariables["VICERPF_NAMES"] = Path.Combine(p, "tools", "names.txt");
+        using (Process pr = Process.Start(psi)) { pr.StandardOutput.ReadToEnd(); pr.WaitForExit(); return pr.ExitCode == 0; }
+    }
+
     // Our archives are intact and only the plugin is missing or old (new launcher folder, launcher update): no 20 GB rebuild needed.
     static bool PluginOnly(string game, string plug)
     {
         GameProbe g = Probe(game); bool k = g.dm == 'K' && g.sm == 'K', e = g.dm == 'E' && g.sm == 'E';
-        return g.marker && !g.stale && (k || e) && !SigReady(plug);
+        return g.marker && !g.stale && !g.half && (k || e) && !SigReady(plug);
     }
 
     static void DropParked(string data, string story) { foreach (string f in new string[] { data + ".ku", story + ".ku" }) if (File.Exists(f)) File.Delete(f); }
@@ -896,6 +1054,8 @@ class Setup : Form
         string p = Path.Combine(temp, "p");
         string data = Path.Combine(game, "data.rpf"), story = Path.Combine(game, "pack", "story000", "story000.rpf");
         if (install) { Extract(); Directory.CreateDirectory(plug); }
+        if (text && !install) { string run0 = RunningGame(); if (run0 != null) throw new Exception("یاری یان لانچەر کراوەیە (" + run0 + "). هیچ شتێک نەگۆڕدرا."); }
+        if (text && CanRepair(game)) { Repair(game); Log("فایلە ڕەسەنەکانی یاری گەڕێنرانەوە."); }
         if (text)
         {
             if (install && PluginOnly(game, plug)) { InstallSig(Path.Combine(p, "plugins"), plug); Log("پلاگین دانرا."); }
@@ -910,12 +1070,15 @@ class Setup : Form
                 string bdir = ChooseBuildDir(game, temp); buildDirUsed = bdir;
                 if (!string.Equals(Path.GetPathRoot(bdir), Path.GetPathRoot(game), StringComparison.OrdinalIgnoreCase) && new DriveInfo(Path.GetPathRoot(bdir)).AvailableFreeSpace < need) throw new Exception("شوێنی بەتاڵی 22 GB پێویستە لەسەر دیسکی " + Path.GetPathRoot(bdir) + " (فۆڵدەری کاتی).");
                 GameProbe gp0 = Probe(game);
+                if (gp0.stale && !GoodPair(data, story)) throw new Exception("فایلەکانی یاری وەشانی ناسراو نین. هیچ شتێک نەگۆڕدرا.");
                 if (gp0.stale) { Log("یاری دوای دامەزراندنەکەی پێشوو نوێ کراوەتەوە: فایلی ڕەسەنی کۆن دەسڕدرێتەوە و فایلە نوێیەکانی یاری بەکار دێن."); try { DropParked(data, story); File.Delete(data + ".original"); File.Delete(story + ".original"); File.Delete(data + ".kurdish"); } catch { } }
                 else
                 {
-                    DropParked(data, story);
-                    if (File.Exists(data + ".original")) { File.Copy(data + ".original", data, true); File.Delete(data + ".original"); }
-                    if (File.Exists(story + ".original")) { File.Copy(story + ".original", story, true); File.Delete(story + ".original"); }
+                    // renames only: the untouched English files are in place before any old Kurdish file is deleted
+                    if (gp0.mod && !(GoodPair(gp0.dm == 'E' ? data : data + ".original", gp0.sm == 'E' ? story : story + ".original"))) throw new Exception("فایلە ڕەسەنەکانی یاری ناتەواون. هیچ شتێک نەگۆڕدرا.");
+                    ToEnglish(data); ToEnglish(story);
+                    if (File.Exists(data + ".original") || File.Exists(story + ".original") || !GoodPair(data, story)) throw new Exception("فایلە ڕەسەنەکانی یاری ناتەواون. هیچ فایلێکی ڕەسەن نەسڕایەوە.");
+                    DropParked(data, story); File.Delete(data + ".kurdish");
                 }
                 Log("دروستکردنی data.rpf و story000.rpf... ئەمە چەند خولەکێک دەخایەنێت.");
                 string outd = buildDirUsed;
@@ -932,11 +1095,25 @@ class Setup : Form
                 pr.WaitForExit(); buildDone = true;
                 Chip("پشکنین و گۆڕینی فایلەکان...", GOLD);
                 string nd = Path.Combine(outd, "data.rpf"), ns = Path.Combine(outd, "pack", "story000", "story000.rpf");
-                if (pr.ExitCode != 0 || !File.Exists(nd)) throw new Exception("بنیاتنانی شکستی هێنا. هیچ شتێک لە یاریەکە نەگۆڕدرا.");
+                if (pr.ExitCode != 0 || !File.Exists(nd) || !File.Exists(ns)) throw new Exception("بنیاتنانی شکستی هێنا. هیچ شتێک لە یاریەکە نەگۆڕدرا.");
                 long od0 = Sz(data), os0 = Sz(story);
                 if (Sz(nd) < od0 * 9 / 10 || (File.Exists(ns) && Sz(ns) < os0 * 9 / 10)) throw new Exception("فایلی بنیاتنراو ناتەواوە (کورتتر لە ڕەسەنەکە). هیچ شتێک نەگۆڕدرا. شوێنی بەتاڵ و دیسکەکە بپشکنە، پاشان دووبارە هەوڵ بدەرەوە.");
-                File.Move(data, data + ".original"); File.Move(nd, data);
-                if (File.Exists(ns)) { File.Move(story, story + ".original"); File.Move(ns, story); }
+                // last checks before the only step that touches the game folder
+                if (!Intact(nd) || !Intact(ns) || !Readable(p, game, nd) || !Readable(p, game, ns)) throw new Exception("فایلی بنیاتنراو ناتەواوە. هیچ شتێک لە یاریەکە نەگۆڕدرا.");
+                if (!GoodPair(data, story)) throw new Exception("فایلەکانی یاری لە کاتی بنیاتناندا گۆڕاون. هیچ شتێک نەگۆڕدرا.");
+                FlushFile(nd); FlushFile(ns);
+                string run = RunningGame(); if (run != null) throw new Exception("یاری یان لانچەر کراوەتەوە (" + run + "). هیچ شتێک نەگۆڕدرا. دایبخە و دووبارە هەوڵ بدەرەوە.");
+                try
+                {
+                    File.Move(data, data + ".original"); File.Move(nd, data);
+                    if (File.Exists(ns)) { File.Move(story, story + ".original"); File.Move(ns, story); }
+                }
+                catch
+                {
+                    // put the untouched files back at once
+                    foreach (string f in new string[] { data, story }) try { if (File.Exists(f + ".original")) { if (File.Exists(f)) File.Delete(f); File.Move(f + ".original", f); } } catch { }
+                    throw;
+                }
                 try { File.WriteAllText(data + ".kurdish", Sz(data) + " " + Sz(story) + " " + od0 + " " + os0); } catch { }
                 InstallSig(Path.Combine(p, "plugins"), plug);
                 Log("وەرگێڕانی کوردی دامەزرا. زمانی یاریەکە بکە بە English.");
@@ -946,18 +1123,23 @@ class Setup : Form
                 GameProbe gr = Probe(game);
                 if (gr.stale)
                 {
-                    Log("یاری دوای دامەزراندنەکەی پێشوو نوێ کراوەتەوە. فایلی ڕەسەنی کۆن دەسڕدرێتەوە و فایلە نوێیەکانی یاری وەک خۆیان دەمێنن.");
-                    try { DropParked(data, story); File.Delete(data + ".original"); File.Delete(story + ".original"); File.Delete(data + ".kurdish"); } catch { }
+                    if (GoodPair(data, story)) { DropParked(data, story); File.Delete(data + ".original"); File.Delete(story + ".original"); }
+                    else foreach (string f in new string[] { data, story }) if (File.Exists(f + ".original")) { string keep = f + ".original-old"; for (int n = 2; File.Exists(keep); n++) keep = f + ".original-old" + n; File.Move(f + ".original", keep); }
+                    DropParked(data, story); File.Delete(data + ".kurdish");
+                    Log("فایلەکانی ئێستای یاری دەستیان لێ نەدرا.");
                 }
+                else if (gr.dm == 'N' && gr.sm == 'N') { }   // already repaired above
                 else if (gr.dm == 'E' && gr.sm == 'E') { DropParked(data, story); File.Delete(data + ".kurdish"); Log("فایلە کوردییەکان سڕانەوە. فایلی ڕەسەنی یاری وەک خۆی ماوە."); }
                 else
                 {
+                    if (!GoodPair(gr.dm == 'E' ? data : data + ".original", gr.sm == 'E' ? story : story + ".original")) throw new Exception("فایلە ڕەسەنەکان (.original) لەگەڵ وەشانی ناسراو یەک ناگرنەوە، بۆیە هیچ فایلێک نەسڕایەوە. بۆ ئینگلیزی دوگمەی «گۆڕین بۆ ئینگلیزی» بەکار بهێنە.");
                     // the English files must be in place before any Kurdish file is deleted
                     ToEnglish(data); ToEnglish(story);
                     if (Mode(data) != 'E' || Mode(story) != 'E') throw new Exception("فایلە ڕەسەنەکان ناتەواون. هیچ فایلێک نەسڕایەوە.");
                     DropParked(data, story); File.Delete(data + ".kurdish"); Log("data.rpf و story000.rpf ی ڕەسەن گەڕانەوە.");
                 }
                 foreach (string sn in new string[] { SigName, SigDll }) if (OwnsSig(plug, sn)) DropFile(plug, sn, ReadList(plug));
+                DropSwitchedOff(plug);
             }
         }
         if (menu)
